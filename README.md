@@ -552,6 +552,30 @@ $this->denyAccessUnlessGranted('campaign.edit', $campaignId);
 
 Contributions are welcome. Please follow PSR-12 coding standards and include tests for new features.
 
+### Running tests and code style with Docker
+
+If your local PHP lacks an extension PHPUnit needs (e.g. `mbstring`), run everything in Docker.
+The official `composer` image ships PHP with all the required extensions and needs no file from
+this repository. Run from the repository root:
+
+```bash
+# Install dependencies (first time, or after changing composer.json)
+docker run --rm -v "$PWD":/app -w /app composer:2 composer install
+
+# Tests
+docker run --rm -v "$PWD":/app -w /app composer:2 vendor/bin/phpunit
+
+# Single test
+docker run --rm -v "$PWD":/app -w /app composer:2 vendor/bin/phpunit tests/Authorization/Voter/CapabilityVoterTest.php
+
+# Code style (PSR-12) check and auto-fix
+docker run --rm -v "$PWD":/app -w /app composer:2 composer cs
+docker run --rm -v "$PWD":/app -w /app composer:2 composer cbf
+```
+
+If you have the local `docker-compose.yaml` with the `php_security` service (not versioned: it is
+in `.gitignore`), the equivalent is `docker compose run --rm -T php_security sh -c "XDEBUG_MODE=off vendor/bin/phpunit"`.
+
 ## License
 
 This bundle is proprietary software owned by IsEazy.
