@@ -178,7 +178,19 @@ The bundle supports two main usage scenarios:
 
 Platform microservice is the **source of truth** for user capabilities. It stores capabilities in its database and provides them to other microservices.
 
-**Step 1:** Implement `CapabilityProvider` using your database:
+**Step 1:** Implement `CapabilityProvider` using your database.
+
+The port receives only the user and the platform (no roles, since 4.0). The contract your
+implementation must honour:
+
+- Calculate the capabilities with the roles **the user has in `$platformId`**, resolved by the
+  implementation itself — never with the roles of the token (a user can have different roles in
+  each platform).
+- **If the user has no access to `$platformId`, return `Capabilities::empty()`.** The platform may
+  come from the client (e.g. the `x-platform-id` header): this is what prevents operating on a
+  platform the user does not belong to.
+- Throw `CapabilityProviderUnavailableException` when the capabilities cannot be determined
+  (fail-closed). Never return an empty set on errors.
 
 ```php
 <?php
@@ -187,34 +199,30 @@ declare(strict_types=1);
 
 namespace App\Infrastructure\Authorization;
 
+use Iseazy\Security\Authorization\Domain\Exception\CapabilityProviderUnavailableException;
 use Iseazy\Security\Authorization\Domain\Model\Capabilities;
 use Iseazy\Security\Authorization\Domain\Service\CapabilityProvider;
-use Iseazy\Security\Authorization\Domain\Service\AuthorizationUser;
-use Doctrine\ORM\EntityManagerInterface;
 
 final class DatabaseCapabilityProvider implements CapabilityProvider
 {
     public function __construct(
-        private readonly EntityManagerInterface $entityManager
+        private readonly UserPlatformRoles $userPlatformRoles,
+        private readonly CapabilityCalculator $calculator,
     ) {
     }
 
-    public function capabilitiesFor(AuthorizationUser $user): Capabilities
+    public function capabilities(string $userId, string $platformId): Capabilities
     {
-        // Fetch capabilities from database
-        $capabilities = $this->entityManager
-            ->getRepository(UserCapability::class)
-            ->findByUserId($user->id());
+        try {
+            $roles = $this->userPlatformRoles->rolesIn($userId, $platformId);
+            if ($roles === null) {
+                return Capabilities::empty(); // no access to this platform
+            }
 
-        return Capabilities::fromArray(
-            array_map(
-                fn(UserCapability $cap) => [
-                    'name' => $cap->name(),
-                    'scope' => $cap->scope()?->value(),
-                ],
-                $capabilities
-            )
-        );
+            return $this->calculator->calculate($userId, $platformId, $roles);
+        } catch (\Throwable $e) {
+            throw new CapabilityProviderUnavailableException($e->getMessage(), 0, $e);
+        }
     }
 }
 ```
@@ -229,14 +237,15 @@ services:
         class: App\Infrastructure\Authorization\DatabaseCapabilityProvider
 ```
 
-**Step 3:** Use `CapabilityVoter` in your controllers:
+**Step 3:** Use `CapabilityVoter` in your controllers (see [How CapabilityVoter Works](#how-capabilityvoter-works)):
 
 ```php
-#[Route('/api/campaigns/{id}', methods: ['PUT'])]
-public function update(string $id): Response
+#[Route('/api/campaigns', methods: ['PUT'])]
+public function update(PlatformId $platformId): Response
 {
-    $this->denyAccessUnlessGranted('campaign.edit', $id);
-    
+    // $platformId is the platform of the request (header), resolved by the microservice
+    $this->denyAccessUnlessGranted('capability:edit_campaign@platform:' . $platformId->value());
+
     // Your logic here
 }
 ```
@@ -309,10 +318,10 @@ PLATFORM_SERVICE_API_KEY=your-service-api-key-here
 
 ```php
 #[Route('/api/tasks/{id}', methods: ['DELETE'])]
-public function delete(string $id): Response
+public function delete(string $id, PlatformId $platformId): Response
 {
-    $this->denyAccessUnlessGranted('task.delete', $id);
-    
+    $this->denyAccessUnlessGranted('capability:delete_task@platform:' . $platformId->value());
+
     // Your logic here
 }
 ```
@@ -321,23 +330,43 @@ public function delete(string $id): Response
 
 ### How CapabilityVoter Works
 
-The `CapabilityVoter` integrates with Symfony Security's authorization system:
+Attributes have the format `capability:{action}@{scope}:{context1,context2,...}`, with scope
+`global`, `platform`, `business` or `hierarchy`. The voter only adapts Symfony Security to
+`CapabilityAuthorizer` (application service), which takes the decision:
 
-1. When you call `$this->denyAccessUnlessGranted('campaign.edit', $subject)`:
-   - Symfony calls `CapabilityVoter::vote()`
-   - Voter extracts the user from the security token (must implement `AuthorizationUser`)
-   - Voter calls `CapabilityProvider::capabilitiesFor($user)` to fetch capabilities
-   - Voter checks if user has the requested capability
-   - If capability has a scope, voter calls `CapabilityFilter::filterRestrictive()` to apply scope restrictions
+1. `InternalServiceUser` (service-to-service API key) → **granted**, no capability check.
+2. Malformed attribute, or a user that does not implement `AuthorizationUser` → **denied**.
+3. **Platform of the check** — always explicit, never the roles of the token:
+   - `platform` scope: each context of the attribute is its own platform.
+     `capability:view_business@platform:B` is decided with the user's capabilities **in B**,
+     whatever the platform of the JWT. Pass the platform of the request (or of the record) already
+     validated as an id, never the one of the token and never a raw header: the voter splits the
+     context on commas, so `B,A` would be decided on B or A.
+   - `global`, `business`, `hierarchy` (or `platform` with a `*` context): pass a `PlatformSubject`
+     as subject, built with a platform id you have already resolved and validated (it rejects `*`,
+     lists and spaces). For `business`/`hierarchy`, prefer the real platform of the resource. Without it the platform of the token is used and the notice
+     `capability_voter_platform_from_token` is logged (deprecated, to be removed in a future major).
+4. `CapabilityAuthorizer::isGranted($userId, $platformId, $action, $scope, $contextIds)` asks
+   `CapabilityProvider::capabilities($userId, $platformId)` and grants if any capability matches
+   (`Capability::matches()`: `global` covers everything, `platform` covers `business` and `hierarchy`).
 
-2. **Unrestricted capabilities** (no scope):
-   - `campaign.edit` with no scope → User can edit ANY campaign
-   - Voter grants access
+```php
+use Iseazy\Security\Authorization\Domain\Model\PlatformSubject;
 
-3. **Restrictive capabilities** (with scope):
-   - `campaign.edit` with scope `organization:123` → User can only edit campaigns in organization 123
-   - Voter uses `CapabilityFilter` to check if the subject (campaign) matches the scope
-   - Voter grants access only if scope matches
+$this->denyAccessUnlessGranted('capability:view_business@platform:' . $platformId);
+$this->denyAccessUnlessGranted('capability:view_user@business:biz-123', new PlatformSubject($platformId));
+$this->denyAccessUnlessGranted('capability:manage_business@global:*', new PlatformSubject($platformId));
+```
+
+**Fail-closed:** no `CapabilityProvider` registered, provider unavailable or any error → **denied**,
+logged by `CapabilityAuthorizer` (`capability_authorizer_no_provider`,
+`capability_authorizer_provider_unavailable`, `capability_authorizer_unexpected_error`, with
+`user_id`, `platform_id`, `action`, `scope` and `context_ids`). The voter is always active: there is
+no option to disable it (`voter_enabled` was removed in 4.0). A microservice that does not want
+capability checks simply does not use `capability:` attributes.
+
+**Outside the voter:** inject `CapabilityAuthorizer` (autowired by type) to take the same decision
+in application services, e.g. when the check needs domain rules of your own on top of it.
 
 ### User Implementation
 
@@ -453,6 +482,12 @@ Check logs for voter decisions:
 ```bash
 tail -f var/log/dev.log | grep CapabilityVoter
 ```
+
+### Migration from v3.x to v4.0
+
+See the "Upgrade from 3.x" section of [CHANGELOG.md](CHANGELOG.md): remove `voter_enabled`, drop
+`$roles` from your own `CapabilityProvider` (roles of the user in the requested platform, empty set
+without access) and pass the platform of the request in `capability:` attributes.
 
 ### Migration from v1.x to v2.0
 

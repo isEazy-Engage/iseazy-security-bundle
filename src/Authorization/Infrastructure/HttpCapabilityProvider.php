@@ -90,16 +90,15 @@ final readonly class HttpCapabilityProvider implements CapabilityProvider
      *
      * @param string $userId The unique identifier of the user
      * @param string $platformId The unique identifier of the platform context
-     * @param array<string> $roles User roles forwarded to Platform for Source A capability calculation
      *
      * @return Capabilities The collection of capabilities from Platform API
      *
      * @throws CapabilityProviderUnavailableException On any error (fail-closed)
      */
-    public function capabilities(string $userId, string $platformId, array $roles = []): Capabilities
+    public function capabilities(string $userId, string $platformId): Capabilities
     {
         try {
-            return $this->fetchCapabilities($userId, $platformId, $roles);
+            return $this->fetchCapabilities($userId, $platformId);
         } catch (CapabilityProviderUnavailableException $e) {
             if (!$this->failClosed) {
                 return Capabilities::empty();

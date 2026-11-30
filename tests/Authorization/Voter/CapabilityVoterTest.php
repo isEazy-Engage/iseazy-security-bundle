@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Authorization\Voter;
 
-use Iseazy\Security\Authorization\Domain\Service\AuthorizationUser;
+use Iseazy\Security\Authorization\Application\CapabilityAuthorizer;
 use Iseazy\Security\Authorization\Domain\Exception\CapabilityProviderUnavailableException;
 use Iseazy\Security\Authorization\Domain\Model\Capabilities;
 use Iseazy\Security\Authorization\Domain\Model\Capability;
+use Iseazy\Security\Authorization\Domain\Model\PlatformSubject;
 use Iseazy\Security\Authorization\Domain\Model\Scope;
+use Iseazy\Security\Authorization\Domain\Service\AuthorizationUser;
 use Iseazy\Security\Authorization\Domain\Service\CapabilityProvider;
 use Iseazy\Security\Authorization\Domain\Service\InternalServiceUser;
 use Iseazy\Security\Authorization\UI\Voter\CapabilityVoter;
@@ -20,6 +22,9 @@ use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 use Symfony\Component\Security\Core\Authorization\Voter\VoterInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
 
+/**
+ * The voter is tested with a real CapabilityAuthorizer (final) over a CapabilityProvider double.
+ */
 final class CapabilityVoterTest extends TestCase
 {
     private CapabilityProvider $capabilityProvider;
@@ -30,10 +35,7 @@ final class CapabilityVoterTest extends TestCase
     {
         $this->capabilityProvider = $this->createStub(CapabilityProvider::class);
         $this->logger = $this->createStub(LoggerInterface::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $this->voter = $this->voter(provider: $this->capabilityProvider, logger: $this->logger);
     }
 
     #[Test]
@@ -64,25 +66,24 @@ final class CapabilityVoterTest extends TestCase
     public function testGrantsAccessWhenCapabilityMatches(): void
     {
         // ARRANGE
-        $this->capabilityProvider = $this->createMock(CapabilityProvider::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_USER']);
-        $capabilities = new Capabilities([
-            new Capability('view_user', Scope::BUSINESS, ['biz-a', 'biz-b']),
-        ]);
-
-        $this->capabilityProvider
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $provider
             ->expects($this->once())
             ->method('capabilities')
-            ->with('user-123', 'plat-456', ['ROLE_USER'])
-            ->willReturn($capabilities);
+            ->with('user-123', 'plat-456')
+            ->willReturn(new Capabilities([new Capability('view_user', Scope::BUSINESS, ['biz-a', 'biz-b'])]));
 
-        // ACT & ASSERT
-        $result = $this->voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a']);
+        // ACT
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            new PlatformSubject('plat-456'),
+            ['capability:view_user@business:biz-a']
+        );
+
+        // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_GRANTED, $result);
     }
 
@@ -90,25 +91,20 @@ final class CapabilityVoterTest extends TestCase
     public function testDeniesAccessWhenCapabilityMissing(): void
     {
         // ARRANGE
-        $this->capabilityProvider = $this->createMock(CapabilityProvider::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_USER']);
-        $capabilities = new Capabilities([
-            new Capability('view_user', Scope::BUSINESS, ['biz-a']),
-        ]);
-
-        $this->capabilityProvider
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $provider
             ->expects($this->once())
             ->method('capabilities')
-            ->with('user-123', 'plat-456', ['ROLE_USER'])
-            ->willReturn($capabilities);
+            ->with('user-123', 'plat-456')
+            ->willReturn(new Capabilities([new Capability('view_user', Scope::BUSINESS, ['biz-a'])]));
 
-        // ACT & ASSERT
-        $result = $this->voter->vote($this->createMockToken($user), null, ['capability:edit_user@business:biz-a']);
+        // ACT
+        $result = $voter->vote($this->createMockToken($user), null, ['capability:edit_user@business:biz-a']);
+
+        // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_DENIED, $result);
     }
 
@@ -116,25 +112,20 @@ final class CapabilityVoterTest extends TestCase
     public function testGrantsWithCoveringScope(): void
     {
         // ARRANGE
-        $this->capabilityProvider = $this->createMock(CapabilityProvider::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_ADMIN']);
-        $capabilities = new Capabilities([
-            new Capability('view_user', Scope::GLOBAL, ['*']),
-        ]);
-
-        $this->capabilityProvider
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $provider
             ->expects($this->once())
             ->method('capabilities')
-            ->with('user-123', 'plat-456', ['ROLE_ADMIN'])
-            ->willReturn($capabilities);
+            ->with('user-123', 'plat-456')
+            ->willReturn(new Capabilities([new Capability('view_user', Scope::GLOBAL, ['*'])]));
 
-        // ACT & ASSERT
-        $result = $this->voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a']);
+        // ACT
+        $result = $voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a']);
+
+        // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_GRANTED, $result);
     }
 
@@ -142,27 +133,29 @@ final class CapabilityVoterTest extends TestCase
     public function testDeniesWhenProviderThrowsUnavailable(): void
     {
         // ARRANGE
-        $this->capabilityProvider = $this->createMock(CapabilityProvider::class);
-        $this->logger = $this->createMock(LoggerInterface::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $provider = $this->createMock(CapabilityProvider::class);
+        $logger = $this->createMock(LoggerInterface::class);
+        $voter = $this->voter(provider: $provider, logger: $logger);
 
-        $user = $this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_USER']);
-
-        $this->capabilityProvider
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $provider
             ->expects($this->once())
             ->method('capabilities')
             ->willThrowException(new CapabilityProviderUnavailableException('database_connection_failed'));
 
-        $this->logger
+        $logger
             ->expects($this->once())
             ->method('warning')
-            ->with('capability_voter_provider_unavailable', $this->anything());
+            ->with('capability_authorizer_provider_unavailable', $this->anything());
 
-        // ACT & ASSERT
-        $result = $this->voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a']);
+        // ACT
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            new PlatformSubject('plat-456'),
+            ['capability:view_user@business:biz-a']
+        );
+
+        // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_DENIED, $result);
     }
 
@@ -170,32 +163,34 @@ final class CapabilityVoterTest extends TestCase
     public function testDeniesWhenProviderThrowsAnyError(): void
     {
         // ARRANGE
-        $this->capabilityProvider = $this->createMock(CapabilityProvider::class);
-        $this->logger = $this->createMock(LoggerInterface::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $provider = $this->createMock(CapabilityProvider::class);
+        $logger = $this->createMock(LoggerInterface::class);
+        $voter = $this->voter(provider: $provider, logger: $logger);
 
-        $user = $this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_USER']);
-
-        $this->capabilityProvider
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $provider
             ->expects($this->once())
             ->method('capabilities')
             ->willThrowException(new \RuntimeException('Unexpected database error'));
 
-        $this->logger
+        $logger
             ->expects($this->once())
             ->method('error')
-            ->with('capability_voter_unexpected_error', $this->anything());
+            ->with('capability_authorizer_unexpected_error', $this->anything());
 
-        // ACT & ASSERT
-        $result = $this->voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a']);
+        // ACT
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            new PlatformSubject('plat-456'),
+            ['capability:view_user@business:biz-a']
+        );
+
+        // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_DENIED, $result);
     }
 
     /**
-     * @param array{attribute: string, expected_action: string, expected_scope: string, expected_contexts: string[]} $data
+     * @param string[] $expectedContexts
      */
     #[Test]
     #[DataProvider('validAttributeProvider')]
@@ -206,30 +201,31 @@ final class CapabilityVoterTest extends TestCase
         array $expectedContexts
     ): void {
         // ARRANGE
-        $this->capabilityProvider = $this->createMock(CapabilityProvider::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_USER']);
-
-        $this->capabilityProvider
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $provider
             ->expects($this->once())
             ->method('capabilities')
-            ->willReturnCallback(function ($userId, $platformId, $roles) use ($expectedAction, $expectedScope, $expectedContexts) {
-                return new Capabilities([
-                    new Capability($expectedAction, Scope::from($expectedScope), $expectedContexts),
-                ]);
-            });
+            ->willReturn(new Capabilities([
+                new Capability($expectedAction, Scope::from($expectedScope), $expectedContexts),
+            ]));
 
-        // ACT & ASSERT
-        $result = $this->voter->vote($this->createMockToken($user), null, [$attribute]);
+        // ACT
+        $result = $voter->vote($this->createMockToken($user), null, [$attribute]);
+
+        // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_GRANTED, $result);
     }
 
     /**
-     * @return array<string, array{attribute: string, expected_action: string, expected_scope: string, expected_contexts: string[]}>
+     * @return array<string, array{
+     *     attribute: string,
+     *     expectedAction: string,
+     *     expectedScope: string,
+     *     expectedContexts: string[]
+     * }>
      */
     public static function validAttributeProvider(): array
     {
@@ -271,48 +267,43 @@ final class CapabilityVoterTest extends TestCase
     public function testHandlesMalformedAttribute(): void
     {
         // ARRANGE
-        $this->logger = $this->createMock(LoggerInterface::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $logger = $this->createMock(LoggerInterface::class);
+        $voter = $this->voter(provider: $this->capabilityProvider, logger: $logger);
 
         $attribute = 'capability:invalid-format-without-scope-and-context';
-        $user = $this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_USER']);
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
 
-        $this->logger
+        $logger
             ->expects($this->once())
             ->method('error')
             ->with('capability_voter_malformed_attribute', ['attribute' => $attribute]);
 
-        // ACT & ASSERT
-        $result = $this->voter->vote($this->createMockToken($user), null, [$attribute]);
+        // ACT
+        $result = $voter->vote($this->createMockToken($user), null, [$attribute]);
+
+        // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_DENIED, $result);
     }
 
-    /**
-     * @param array{attribute: string}
-     */
     #[Test]
     #[DataProvider('malformedAttributeProvider')]
     public function testHandlesVariousMalformedAttributes(string $attribute): void
     {
         // ARRANGE
-        $this->logger = $this->createMock(LoggerInterface::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $logger = $this->createMock(LoggerInterface::class);
+        $voter = $this->voter(provider: $this->capabilityProvider, logger: $logger);
 
-        $user = $this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_USER']);
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
 
-        $this->logger
+        $logger
             ->expects($this->once())
             ->method('error')
             ->with('capability_voter_malformed_attribute', ['attribute' => $attribute]);
 
-        // ACT & ASSERT
-        $result = $this->voter->vote($this->createMockToken($user), null, [$attribute]);
+        // ACT
+        $result = $voter->vote($this->createMockToken($user), null, [$attribute]);
+
+        // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_DENIED, $result);
     }
 
@@ -344,25 +335,24 @@ final class CapabilityVoterTest extends TestCase
     public function testWorksWithMultipleContextIdsInAttribute(): void
     {
         // ARRANGE
-        $this->capabilityProvider = $this->createMock(CapabilityProvider::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_USER']);
-        $capabilities = new Capabilities([
-            new Capability('view_user', Scope::BUSINESS, ['biz-b']),
-        ]);
-
-        $this->capabilityProvider
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $provider
             ->expects($this->once())
             ->method('capabilities')
-            ->with('user-123', 'plat-456', ['ROLE_USER'])
-            ->willReturn($capabilities);
+            ->with('user-123', 'plat-456')
+            ->willReturn(new Capabilities([new Capability('view_user', Scope::BUSINESS, ['biz-b'])]));
 
-        // ACT & ASSERT
-        $result = $this->voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a,biz-b,biz-c']);
+        // ACT
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            null,
+            ['capability:view_user@business:biz-a,biz-b,biz-c']
+        );
+
+        // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_GRANTED, $result);
     }
 
@@ -370,25 +360,24 @@ final class CapabilityVoterTest extends TestCase
     public function testDeniesWhenUserNotAuthorizationUser(): void
     {
         // ARRANGE
-        $this->logger = $this->createMock(LoggerInterface::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $logger = $this->createMock(LoggerInterface::class);
+        $voter = $this->voter(provider: $this->capabilityProvider, logger: $logger);
 
         $attribute = 'capability:view_user@business:biz-a';
         $invalidUser = $this->createStub(UserInterface::class);
 
-        $this->logger
+        $logger
             ->expects($this->once())
             ->method('error')
-            ->with('capability_voter_user_not_authorization_user', $this->callback(function ($context) use ($attribute) {
-                return $context['attribute'] === $attribute
-                    && isset($context['user_class']);
-            }));
+            ->with('capability_voter_user_not_authorization_user', $this->callback(
+                static fn(array $context): bool => $context['attribute'] === $attribute
+                    && isset($context['user_class'])
+            ));
 
-        // ACT & ASSERT
-        $result = $this->voter->vote($this->createMockToken($invalidUser), null, [$attribute]);
+        // ACT
+        $result = $voter->vote($this->createMockToken($invalidUser), null, [$attribute]);
+
+        // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_DENIED, $result);
     }
 
@@ -396,22 +385,21 @@ final class CapabilityVoterTest extends TestCase
     public function testDeniesWhenUserIsNull(): void
     {
         // ARRANGE
-        $this->logger = $this->createMock(LoggerInterface::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $logger = $this->createMock(LoggerInterface::class);
+        $voter = $this->voter(provider: $this->capabilityProvider, logger: $logger);
 
-        $this->logger
+        $logger
             ->expects($this->once())
             ->method('error')
-            ->with('capability_voter_user_not_authorization_user', $this->callback(function ($context) {
-                return $context['attribute'] === 'capability:view_user@business:biz-a'
-                    && $context['user_class'] === 'null';
-            }));
+            ->with('capability_voter_user_not_authorization_user', $this->callback(
+                static fn(array $context): bool => $context['attribute'] === 'capability:view_user@business:biz-a'
+                    && $context['user_class'] === 'null'
+            ));
 
-        // ACT & ASSERT
-        $result = $this->voter->vote($this->createMockToken(null), null, ['capability:view_user@business:biz-a']);
+        // ACT
+        $result = $voter->vote($this->createMockToken(null), null, ['capability:view_user@business:biz-a']);
+
+        // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_DENIED, $result);
     }
 
@@ -419,25 +407,20 @@ final class CapabilityVoterTest extends TestCase
     public function testDeniesWhenNoCapabilityMatchesAnyContext(): void
     {
         // ARRANGE
-        $this->capabilityProvider = $this->createMock(CapabilityProvider::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_USER']);
-        $capabilities = new Capabilities([
-            new Capability('view_user', Scope::BUSINESS, ['biz-x', 'biz-y']),
-        ]);
-
-        $this->capabilityProvider
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $provider
             ->expects($this->once())
             ->method('capabilities')
-            ->with('user-123', 'plat-456', ['ROLE_USER'])
-            ->willReturn($capabilities);
+            ->with('user-123', 'plat-456')
+            ->willReturn(new Capabilities([new Capability('view_user', Scope::BUSINESS, ['biz-x', 'biz-y'])]));
 
-        // ACT & ASSERT
-        $result = $this->voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a,biz-b']);
+        // ACT
+        $result = $voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a,biz-b']);
+
+        // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_DENIED, $result);
     }
 
@@ -445,25 +428,20 @@ final class CapabilityVoterTest extends TestCase
     public function testGrantsWithWildcardContextInCapability(): void
     {
         // ARRANGE
-        $this->capabilityProvider = $this->createMock(CapabilityProvider::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_ADMIN']);
-        $capabilities = new Capabilities([
-            new Capability('view_user', Scope::BUSINESS, ['*']),
-        ]);
-
-        $this->capabilityProvider
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $provider
             ->expects($this->once())
             ->method('capabilities')
-            ->with('user-123', 'plat-456', ['ROLE_ADMIN'])
-            ->willReturn($capabilities);
+            ->with('user-123', 'plat-456')
+            ->willReturn(new Capabilities([new Capability('view_user', Scope::BUSINESS, ['*'])]));
 
-        // ACT & ASSERT
-        $result = $this->voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a']);
+        // ACT
+        $result = $voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a']);
+
+        // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_GRANTED, $result);
     }
 
@@ -471,25 +449,20 @@ final class CapabilityVoterTest extends TestCase
     public function testDeniesWhenScopeDoesNotCover(): void
     {
         // ARRANGE
-        $this->capabilityProvider = $this->createMock(CapabilityProvider::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_USER']);
-        $capabilities = new Capabilities([
-            new Capability('view_user', Scope::BUSINESS, ['biz-a']),
-        ]);
-
-        $this->capabilityProvider
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $provider
             ->expects($this->once())
             ->method('capabilities')
-            ->with('user-123', 'plat-456', ['ROLE_USER'])
-            ->willReturn($capabilities);
+            ->with('user-123', 'plat-123')
+            ->willReturn(new Capabilities([new Capability('view_user', Scope::BUSINESS, ['biz-a'])]));
 
-        // ACT & ASSERT
-        $result = $this->voter->vote($this->createMockToken($user), null, ['capability:view_user@platform:plat-123']);
+        // ACT
+        $result = $voter->vote($this->createMockToken($user), null, ['capability:view_user@platform:plat-123']);
+
+        // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_DENIED, $result);
     }
 
@@ -497,22 +470,20 @@ final class CapabilityVoterTest extends TestCase
     public function testDeniesWhenEmptyCapabilitiesCollection(): void
     {
         // ARRANGE
-        $this->capabilityProvider = $this->createMock(CapabilityProvider::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_USER']);
-
-        $this->capabilityProvider
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $provider
             ->expects($this->once())
             ->method('capabilities')
-            ->with('user-123', 'plat-456', ['ROLE_USER'])
+            ->with('user-123', 'plat-456')
             ->willReturn(Capabilities::empty());
 
-        // ACT & ASSERT
-        $result = $this->voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a']);
+        // ACT
+        $result = $voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a']);
+
+        // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_DENIED, $result);
     }
 
@@ -520,19 +491,16 @@ final class CapabilityVoterTest extends TestCase
     public function testGrantsAccessWithUppercaseScopeInAttribute(): void
     {
         // ARRANGE
-        $this->capabilityProvider = $this->createMock(CapabilityProvider::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_USER']);
-        $this->capabilityProvider->expects($this->once())
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $provider->expects($this->once())
             ->method('capabilities')
             ->willReturn(new Capabilities([new Capability('view_user', Scope::BUSINESS, ['biz-a'])]));
 
         // ACT — scope en mayúsculas, el regex acepta esto por el flag /i
-        $result = $this->voter->vote(
+        $result = $voter->vote(
             $this->createMockToken($user),
             null,
             ['capability:view_user@BUSINESS:biz-a']
@@ -546,22 +514,19 @@ final class CapabilityVoterTest extends TestCase
     public function testInternalServiceUserBypassIsLogged(): void
     {
         // ARRANGE
-        $this->logger = $this->createMock(\Psr\Log\LoggerInterface::class);
-        $this->logger->expects($this->once())
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())
             ->method('debug')
             ->with(
                 'capability_voter_internal_service_granted',
                 ['attribute' => 'capability:admin@global:*']
             );
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $voter = $this->voter(provider: $this->capabilityProvider, logger: $logger);
 
         $serviceUser = $this->createStub(InternalServiceUser::class);
 
         // ACT
-        $this->voter->vote(
+        $voter->vote(
             $this->createMockToken($serviceUser),
             null,
             ['capability:admin@global:*']
@@ -572,66 +537,33 @@ final class CapabilityVoterTest extends TestCase
     public function testGrantsAccessToInternalServiceUserWithoutCheckingCapabilities(): void
     {
         // ARRANGE
-        $this->capabilityProvider = $this->createMock(CapabilityProvider::class);
-        $this->voter = new CapabilityVoter(
-            capabilityProvider: $this->capabilityProvider,
-            logger: $this->logger,
-        );
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
 
         $serviceUser = $this->createStub(InternalServiceUser::class);
 
-        $this->capabilityProvider
+        $provider
             ->expects($this->never())
             ->method('capabilities');
 
-        // ACT & ASSERT
-        $result = $this->voter->vote(
+        // ACT
+        $result = $voter->vote(
             $this->createMockToken($serviceUser),
             null,
             ['capability:view_user@business:biz-a']
         );
+
+        // ASSERT
         $this->assertSame(VoterInterface::ACCESS_GRANTED, $result);
     }
 
     #[Test]
     public function testVoterConstructorWithDefaultLogger(): void
     {
-        $voter = new CapabilityVoter(capabilityProvider: $this->capabilityProvider);
+        $voter = new CapabilityVoter(
+            authorizer: new CapabilityAuthorizer(capabilityProvider: $this->capabilityProvider),
+        );
         $this->assertInstanceOf(CapabilityVoter::class, $voter);
-    }
-
-    #[Test]
-    public function testGrantsAccessWhenProviderIsNull(): void
-    {
-        // ARRANGE — simulates authorization.enabled: false (no CapabilityProvider registered)
-        $voter = new CapabilityVoter(capabilityProvider: null);
-
-        // ACT & ASSERT
-        $result = $voter->vote(
-            $this->createMockToken($this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_USER'])),
-            null,
-            ['capability:view_user@business:biz-a']
-        );
-        $this->assertEquals(VoterInterface::ACCESS_GRANTED, $result);
-    }
-
-    #[Test]
-    public function testGrantsAccessWhenVoterDisabledWithExistingProvider(): void
-    {
-        // ARRANGE — authorization.enabled: true but authorization.voter_enabled: false
-        // Capabilities infrastructure is up, but enforcement is bypassed
-        $provider = $this->createMock(CapabilityProvider::class);
-        $provider->expects($this->never())->method('capabilities');
-
-        $voter = new CapabilityVoter(capabilityProvider: $provider, voterEnabled: false);
-
-        // ACT & ASSERT
-        $result = $voter->vote(
-            $this->createMockToken($this->createMockAuthorizationUser('user-123', 'plat-456', ['ROLE_USER'])),
-            null,
-            ['capability:view_user@business:biz-a']
-        );
-        $this->assertEquals(VoterInterface::ACCESS_GRANTED, $result);
     }
 
     #[Test]
@@ -640,7 +572,316 @@ final class CapabilityVoterTest extends TestCase
         $this->assertEquals('capability:', CapabilityVoter::ATTRIBUTE_PREFIX);
     }
 
+    // ========== Platform of the check ==========
+
+    #[Test]
+    public function testShouldUseThePlatformOfTheAttributeForPlatformScope(): void
+    {
+        // ARRANGE — JWT of platform A, attribute on platform B
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
+
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-A');
+        $provider
+            ->expects($this->once())
+            ->method('capabilities')
+            ->with('user-123', 'plat-B')
+            ->willReturn(new Capabilities([new Capability('view_business', Scope::PLATFORM, ['plat-B'])]));
+
+        // ACT
+        $result = $voter->vote($this->createMockToken($user), null, ['capability:view_business@platform:plat-B']);
+
+        // ASSERT
+        $this->assertSame(VoterInterface::ACCESS_GRANTED, $result);
+    }
+
+    #[Test]
+    public function testShouldCheckEachPlatformContextWithItsOwnPlatform(): void
+    {
+        // ARRANGE — no capability in A, capability in B
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
+
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-Z');
+        $askedPlatforms = [];
+        $provider
+            ->expects($this->exactly(2))
+            ->method('capabilities')
+            ->willReturnCallback(static function (
+                string $userId,
+                string $platformId,
+            ) use (&$askedPlatforms): Capabilities {
+                $askedPlatforms[] = $platformId;
+
+                return $platformId === 'plat-B'
+                    ? new Capabilities([new Capability('view_business', Scope::PLATFORM, ['plat-B'])])
+                    : Capabilities::empty();
+            });
+
+        // ACT
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            null,
+            ['capability:view_business@platform:plat-A,plat-B']
+        );
+
+        // ASSERT
+        $this->assertSame(VoterInterface::ACCESS_GRANTED, $result);
+        $this->assertSame(['plat-A', 'plat-B'], $askedPlatforms);
+    }
+
+    #[Test]
+    public function testShouldCheckEachPlatformContextOnlyAgainstItself(): void
+    {
+        // ARRANGE — in A the user only has a capability whose context is B: must not count for A,
+        // and in B the user has nothing
+        $provider = $this->createStub(CapabilityProvider::class);
+        $provider->method('capabilities')
+            ->willReturnCallback(static fn(string $userId, string $platformId): Capabilities => $platformId === 'plat-A'
+                ? new Capabilities([new Capability('view_business', Scope::PLATFORM, ['plat-B'])])
+                : Capabilities::empty());
+        $voter = $this->voter(provider: $provider);
+
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-A');
+
+        // ACT
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            null,
+            ['capability:view_business@platform:plat-A,plat-B']
+        );
+
+        // ASSERT
+        $this->assertSame(VoterInterface::ACCESS_DENIED, $result);
+    }
+
+    #[Test]
+    public function testShouldIgnoreThePlatformSubjectForPlatformScope(): void
+    {
+        // ARRANGE — the attribute platform wins over a different PlatformSubject
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
+
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-A');
+        $provider
+            ->expects($this->once())
+            ->method('capabilities')
+            ->with('user-123', 'plat-B')
+            ->willReturn(Capabilities::empty());
+
+        // ACT
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            new PlatformSubject('plat-C'),
+            ['capability:view_business@platform:plat-B']
+        );
+
+        // ASSERT
+        $this->assertSame(VoterInterface::ACCESS_DENIED, $result);
+    }
+
+    #[Test]
+    public function testShouldUseThePlatformSubjectForAPlatformWildcardAttribute(): void
+    {
+        // ARRANGE
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
+
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-A');
+        $provider
+            ->expects($this->once())
+            ->method('capabilities')
+            ->with('user-123', 'plat-B')
+            ->willReturn(new Capabilities([new Capability('view_business', Scope::PLATFORM, ['*'])]));
+
+        // ACT
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            new PlatformSubject('plat-B'),
+            ['capability:view_business@platform:*']
+        );
+
+        // ASSERT
+        $this->assertSame(VoterInterface::ACCESS_GRANTED, $result);
+    }
+
+    #[Test]
+    public function testShouldUseThePlatformSubjectForBusinessScope(): void
+    {
+        // ARRANGE
+        $provider = $this->createMock(CapabilityProvider::class);
+        $logger = $this->createMock(LoggerInterface::class);
+        $voter = $this->voter(provider: $provider, logger: $logger);
+
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-A');
+        $provider
+            ->expects($this->once())
+            ->method('capabilities')
+            ->with('user-123', 'plat-B')
+            ->willReturn(new Capabilities([new Capability('view_user', Scope::BUSINESS, ['biz-a'])]));
+        $logger->expects($this->never())->method('notice');
+
+        // ACT
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            new PlatformSubject('plat-B'),
+            ['capability:view_user@business:biz-a']
+        );
+
+        // ASSERT
+        $this->assertSame(VoterInterface::ACCESS_GRANTED, $result);
+    }
+
+    #[Test]
+    public function testShouldFallBackToTheTokenPlatformAndLogWithoutPlatformSubject(): void
+    {
+        // ARRANGE
+        $provider = $this->createMock(CapabilityProvider::class);
+        $logger = $this->createMock(LoggerInterface::class);
+        $voter = $this->voter(provider: $provider, logger: $logger);
+
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-A');
+        $provider
+            ->expects($this->once())
+            ->method('capabilities')
+            ->with('user-123', 'plat-A')
+            ->willReturn(new Capabilities([new Capability('view_user', Scope::BUSINESS, ['biz-a'])]));
+        $logger
+            ->expects($this->once())
+            ->method('notice')
+            ->with('capability_voter_platform_from_token', ['attribute' => 'capability:view_user@business:biz-a']);
+
+        // ACT
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            new \stdClass(),
+            ['capability:view_user@business:biz-a']
+        );
+
+        // ASSERT
+        $this->assertSame(VoterInterface::ACCESS_GRANTED, $result);
+    }
+
+    #[Test]
+    public function testShouldTreatAPlatformAttributeWithAWildcardContextAsNonPerPlatform(): void
+    {
+        // ARRANGE — '@platform:A,*' without subject: decided on the token platform, never on '*'
+        $provider = $this->createMock(CapabilityProvider::class);
+        $logger = $this->createMock(LoggerInterface::class);
+        $voter = $this->voter(provider: $provider, logger: $logger);
+
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-T');
+        $provider
+            ->expects($this->once())
+            ->method('capabilities')
+            ->with('user-123', 'plat-T')
+            ->willReturn(Capabilities::empty());
+        $logger
+            ->expects($this->once())
+            ->method('notice')
+            ->with('capability_voter_platform_from_token', $this->anything());
+
+        // ACT
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            null,
+            ['capability:view_business@platform:plat-A,*']
+        );
+
+        // ASSERT
+        $this->assertSame(VoterInterface::ACCESS_DENIED, $result);
+    }
+
+    #[Test]
+    public function testShouldDenyWhenTheTokenPlatformIsEmptyWithoutPlatformSubject(): void
+    {
+        // ARRANGE
+        $provider = $this->createMock(CapabilityProvider::class);
+        $voter = $this->voter(provider: $provider);
+
+        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: '');
+        $provider->expects($this->never())->method('capabilities');
+
+        // ACT
+        $result = $voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a']);
+
+        // ASSERT
+        $this->assertSame(VoterInterface::ACCESS_DENIED, $result);
+    }
+
+    // ========== Fail-closed ==========
+
+    #[Test]
+    public function testShouldDenyWithoutProvider(): void
+    {
+        // ARRANGE — no CapabilityProvider registered in the consumer
+        $logger = $this->createMock(LoggerInterface::class);
+        $voter = $this->voter(provider: null, logger: $logger);
+        $logger
+            ->expects($this->once())
+            ->method('warning')
+            ->with('capability_authorizer_no_provider', $this->anything());
+
+        // ACT
+        $result = $voter->vote(
+            $this->createMockToken($this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456')),
+            null,
+            ['capability:view_user@platform:plat-456']
+        );
+
+        // ASSERT
+        $this->assertSame(VoterInterface::ACCESS_DENIED, $result);
+    }
+
+    #[Test]
+    public function testShouldGrantInternalServiceUserWithoutProvider(): void
+    {
+        // ARRANGE
+        $voter = $this->voter(provider: null);
+
+        // ACT
+        $result = $voter->vote(
+            $this->createMockToken($this->createStub(InternalServiceUser::class)),
+            null,
+            ['capability:view_user@platform:plat-456']
+        );
+
+        // ASSERT
+        $this->assertSame(VoterInterface::ACCESS_GRANTED, $result);
+    }
+
+    #[Test]
+    public function testShouldNotReadTheTokenRoles(): void
+    {
+        // ARRANGE
+        $provider = $this->createStub(CapabilityProvider::class);
+        $provider->method('capabilities')
+            ->willReturn(new Capabilities([new Capability('view_user', Scope::PLATFORM, ['plat-456'])]));
+        $voter = $this->voter(provider: $provider);
+
+        $user = $this->createMock(AuthorizationUser::class);
+        $user->method('userId')->willReturn('user-123');
+        $user->method('platformId')->willReturn('plat-456');
+        $user->expects($this->never())->method('getRoles');
+
+        // ACT
+        $result = $voter->vote($this->createMockToken($user), null, ['capability:view_user@platform:plat-456']);
+
+        // ASSERT
+        $this->assertSame(VoterInterface::ACCESS_GRANTED, $result);
+    }
+
     // ========== Helper Methods ==========
+
+    private function voter(?CapabilityProvider $provider, ?LoggerInterface $logger = null): CapabilityVoter
+    {
+        $logger ??= $this->logger;
+
+        return new CapabilityVoter(
+            authorizer: new CapabilityAuthorizer(capabilityProvider: $provider, logger: $logger),
+            logger: $logger,
+        );
+    }
 
     private function createMockToken(mixed $user = null): TokenInterface
     {
@@ -650,12 +891,12 @@ final class CapabilityVoterTest extends TestCase
         return $token;
     }
 
-    private function createMockAuthorizationUser(string $userId, string $platformId, array $roles): AuthorizationUser
+    private function createMockAuthorizationUser(string $userId, string $platformId): AuthorizationUser
     {
         $user = $this->createStub(AuthorizationUser::class);
         $user->method('userId')->willReturn($userId);
         $user->method('platformId')->willReturn($platformId);
-        $user->method('getRoles')->willReturn($roles);
+        $user->method('getRoles')->willReturn(['ROLE_USER']);
 
         return $user;
     }

@@ -31,7 +31,7 @@ final class CapabilityProviderTest extends TestCase
     {
         // ARRANGE
         $provider = new class implements CapabilityProvider {
-            public function capabilities(string $userId, string $platformId, array $roles = []): Capabilities
+            public function capabilities(string $userId, string $platformId): Capabilities
             {
                 return Capabilities::empty();
             }
@@ -40,8 +40,7 @@ final class CapabilityProviderTest extends TestCase
         // ACT
         $capabilities = $provider->capabilities(
             '550e8400-e29b-41d4-a716-446655440000',
-            '660e8400-e29b-41d4-a716-446655440000',
-            ['ROLE_USER']
+            '660e8400-e29b-41d4-a716-446655440000'
         );
 
         // ASSERT
@@ -69,12 +68,12 @@ final class CapabilityProviderTest extends TestCase
             ],
         ]);
 
-        $provider = new class($expectedCapabilities) implements CapabilityProvider {
+        $provider = new class ($expectedCapabilities) implements CapabilityProvider {
             public function __construct(private readonly Capabilities $capabilities)
             {
             }
 
-            public function capabilities(string $userId, string $platformId, array $roles = []): Capabilities
+            public function capabilities(string $userId, string $platformId): Capabilities
             {
                 return $this->capabilities;
             }
@@ -83,8 +82,7 @@ final class CapabilityProviderTest extends TestCase
         // ACT
         $capabilities = $provider->capabilities(
             '550e8400-e29b-41d4-a716-446655440000',
-            '660e8400-e29b-41d4-a716-446655440000',
-            ['ROLE_USER']
+            '660e8400-e29b-41d4-a716-446655440000'
         );
 
         // ASSERT

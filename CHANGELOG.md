@@ -5,7 +5,65 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [3.0.0] - Unreleased
+## [4.0.0] - Unreleased
+
+Capability decisions are taken on the **explicit platform** of each check (the one the
+microservice resolves from the request), with the user's roles **in that platform**, never the
+roles or the platform of the token. Major version: it removes a configuration option and changes
+the `CapabilityProvider` port.
+
+### Added
+- `Authorization\Application\CapabilityAuthorizer`: application service with the generic decision
+  `isGranted(userId, platformId, action, scope, contextIds)`. Fail-closed, never throws. Registered
+  by the bundle and autowirable by type, for consumers that need the decision outside the voter.
+- `Authorization\Domain\Model\PlatformSubject`: subject to pass to `isGranted()` /
+  `denyAccessUnlessGranted()` with the platform of a `global`, `business` or `hierarchy` check.
+
+### Changed
+- `CapabilityVoter` delegates the decision to `CapabilityAuthorizer` and uses the explicit platform:
+  with `platform` scope, each context of the attribute is its own platform
+  (`capability:x@platform:B` is decided in B, whatever the platform of the JWT); with `global`,
+  `business`, `hierarchy` (or `platform` with a `*` context), the `PlatformSubject` platform.
+- The voter no longer reads the token roles.
+- Log names: errors of the `CapabilityProvider` are logged by `CapabilityAuthorizer` as
+  `capability_authorizer_provider_unavailable` / `capability_authorizer_unexpected_error` (before
+  `capability_voter_provider_unavailable` / `capability_voter_unexpected_error`), with `user_id`,
+  `platform_id`, `action`, `scope` and `context_ids` instead of `attribute`. Review alerts that
+  filter by the old names. The voter keeps `capability_voter_unexpected_error` only for its own
+  unexpected errors, and adds `capability_voter_no_platform` (error, check without platform → deny)
+  and `capability_voter_platform_from_token` (notice, see Deprecated).
+- `CapabilityAuthorizer` treats the `*` platform as an invalid request (deny), and `PlatformSubject`
+  rejects `*`, comma-separated lists and surrounding spaces: the provider never receives a
+  wildcard as platform.
+
+### Removed
+- **BREAKING:** configuration option `iseazy_security.authorization.voter_enabled`. A configuration
+  that still sets it fails with `Unrecognized option "voter_enabled"`. The voter is always active.
+- **BREAKING:** `$roles` parameter of `CapabilityProvider::capabilities()`: the signature is now
+  `capabilities(string $userId, string $platformId): Capabilities` (also in `HttpCapabilityProvider`
+  and `CachedCapabilityProvider`).
+- **BREAKING:** `CapabilityVoter` constructor is now `(CapabilityAuthorizer $authorizer,
+  LoggerInterface $logger)`. The voter is `@internal`: it is registered by the bundle.
+
+### Security
+- Without a `CapabilityProvider`, `capability:` attributes are **denied** (before: granted).
+  `InternalServiceUser` is still granted.
+- The `CapabilityProvider` contract requires the roles of the user in the requested platform and
+  an empty set when the user has no access to it: the platform may come from the client.
+
+### Deprecated
+- Falling back to the platform of the token when a `global`, `business` or `hierarchy` check has
+  no `PlatformSubject` (notice `capability_voter_platform_from_token`). It will be removed in a
+  future major version.
+
+### Upgrade from 3.x
+1. Remove `voter_enabled` from `config/packages/iseazy_security.yaml`.
+2. Own `CapabilityProvider` implementations: drop the `$roles` parameter, resolve the user's roles
+   in `$platformId` and return `Capabilities::empty()` when the user has no access to it.
+3. `capability:x@platform:{id}` attributes: pass the platform of the request or of the record,
+   never the platform of the token. Pass `PlatformSubject` for the other scopes.
+
+## [3.0.0] - 2026-11-17
 
 ### Changed
 - **BREAKING:** requires Symfony `^7.4` (Symfony 6.4 is no longer supported). Consumers still on

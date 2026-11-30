@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Iseazy\Security\DependencyInjection;
 
+use Iseazy\Security\Authorization\Application\CapabilityAuthorizer;
 use Iseazy\Security\Authorization\Domain\Service\CapabilityProvider;
 use Iseazy\Security\Authorization\Infrastructure\CachedCapabilityProvider;
 use Iseazy\Security\Authorization\Infrastructure\HttpCapabilityProvider;
@@ -39,9 +40,15 @@ final class IseazySecurityExtension extends Extension
 
         $authorizationEnabled = $config['authorization']['enabled'];
 
+        $container->autowire(CapabilityAuthorizer::class)
+            ->setArgument(
+                '$capabilityProvider',
+                new Reference(CapabilityProvider::class, ContainerInterface::NULL_ON_INVALID_REFERENCE)
+            )
+            ->setArgument('$logger', new Reference('logger'));
+
         $container->autowire(CapabilityVoter::class)
-            ->setArgument('$capabilityProvider', new Reference(CapabilityProvider::class, ContainerInterface::NULL_ON_INVALID_REFERENCE))
-            ->setArgument('$voterEnabled', $config['authorization']['voter_enabled'])
+            ->setArgument('$authorizer', new Reference(CapabilityAuthorizer::class))
             ->setArgument('$logger', new Reference('logger'))
             ->addTag('security.voter');
 

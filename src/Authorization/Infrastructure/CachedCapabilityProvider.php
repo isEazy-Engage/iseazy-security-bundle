@@ -89,13 +89,12 @@ final readonly class CachedCapabilityProvider implements CapabilityProvider
      *
      * @param string $userId The unique identifier of the user
      * @param string $platformId The unique identifier of the platform context
-     * @param array<string> $roles Optional array of user roles
      *
      * @return Capabilities The collection of capabilities (from cache or inner provider)
      *
      * @throws CapabilityProviderUnavailableException If inner provider fails (fail-closed)
      */
-    public function capabilities(string $userId, string $platformId, array $roles = []): Capabilities
+    public function capabilities(string $userId, string $platformId): Capabilities
     {
         $cacheKey = $this->buildCacheKey($userId, $platformId);
 
@@ -120,7 +119,7 @@ final readonly class CachedCapabilityProvider implements CapabilityProvider
 
         // Cache MISS or cache error: invoke inner provider
         try {
-            $capabilities = $this->inner->capabilities($userId, $platformId, $roles);
+            $capabilities = $this->inner->capabilities($userId, $platformId);
 
             // Cache the successful result
             $this->cacheCapabilities($cacheKey, $capabilities);

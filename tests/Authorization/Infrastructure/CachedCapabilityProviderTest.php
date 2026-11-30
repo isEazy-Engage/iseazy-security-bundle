@@ -32,6 +32,30 @@ final class CachedCapabilityProviderTest extends TestCase
     }
 
     #[Test]
+    public function testShouldCallTheInnerProviderWithoutRoles(): void
+    {
+        // ARRANGE
+        $this->innerProvider = $this->createMock(CapabilityProvider::class);
+        $this->innerProvider
+            ->expects($this->once())
+            ->method('capabilities')
+            ->willReturnCallback(function (mixed ...$arguments): Capabilities {
+                $this->assertSame([self::USER_ID, self::PLATFORM_ID], $arguments);
+
+                return Capabilities::empty();
+            });
+
+        $provider = new CachedCapabilityProvider(
+            inner: $this->innerProvider,
+            cache: $this->cache,
+            ttlSeconds: 900,
+        );
+
+        // ACT
+        $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+    }
+
+    #[Test]
     public function testCacheMissCallsInnerAndCaches(): void
     {
         // ARRANGE
@@ -43,7 +67,7 @@ final class CachedCapabilityProviderTest extends TestCase
         $this->innerProvider
             ->expects($this->once())
             ->method('capabilities')
-            ->with(self::USER_ID, self::PLATFORM_ID, [])
+            ->with(self::USER_ID, self::PLATFORM_ID)
             ->willReturn($capabilities);
 
         $provider = new CachedCapabilityProvider(
