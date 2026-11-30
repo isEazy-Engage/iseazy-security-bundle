@@ -6,6 +6,7 @@ namespace Tests\Authorization\Infrastructure;
 
 use Iseazy\Security\Authorization\Domain\Exception\CapabilityProviderUnavailableException;
 use Iseazy\Security\Authorization\Domain\Model\Capabilities;
+use Iseazy\Security\Authorization\Domain\Model\Scope;
 use Iseazy\Security\Authorization\Infrastructure\HttpCapabilityProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -64,8 +65,8 @@ final class HttpCapabilityProviderTest extends TestCase
         // ASSERT
         $this->assertInstanceOf(Capabilities::class, $capabilities);
         $this->assertCount(2, $capabilities);
-        $this->assertTrue($capabilities->has('view_user', \Iseazy\Security\Authorization\Domain\Model\Scope::BUSINESS, 'biz-a'));
-        $this->assertTrue($capabilities->has('edit_user', \Iseazy\Security\Authorization\Domain\Model\Scope::GLOBAL, '*'));
+        $this->assertTrue($capabilities->has('view_user', Scope::BUSINESS, 'biz-a'));
+        $this->assertTrue($capabilities->has('edit_user', Scope::GLOBAL, '*'));
     }
 
     #[Test]
@@ -277,7 +278,9 @@ final class HttpCapabilityProviderTest extends TestCase
             ->method('error')
             ->with('http_capability_provider_malformed_response', $this->anything());
 
-        $httpClient = new MockHttpClient(new MockResponse(json_encode(['data' => 'wrong structure']), ['http_code' => 200]));
+        $httpClient = new MockHttpClient(
+            new MockResponse(json_encode(['data' => 'wrong structure']), ['http_code' => 200])
+        );
 
         $provider = new HttpCapabilityProvider(
             platformUrl: self::PLATFORM_URL,
@@ -322,7 +325,8 @@ final class HttpCapabilityProviderTest extends TestCase
     {
         // ARRANGE
         $requestCallback = function (string $method, string $url, array $options) {
-            $expectedUrl = self::PLATFORM_URL . '/internal/api/v1/users/' . urlencode(self::USER_ID) . '/capabilities?platformUid=' . urlencode(self::PLATFORM_ID);
+            $expectedUrl = self::PLATFORM_URL . '/internal/api/v1/users/' . urlencode(self::USER_ID)
+                . '/capabilities?platformUid=' . urlencode(self::PLATFORM_ID);
             $this->assertEquals($expectedUrl, $url);
             $this->assertEquals('GET', $method);
 
@@ -445,7 +449,7 @@ final class HttpCapabilityProviderTest extends TestCase
         // ASSERT
         $this->assertSame(2, $callCount);
         $this->assertCount(1, $capabilities);
-        $this->assertTrue($capabilities->has('view_user', \Iseazy\Security\Authorization\Domain\Model\Scope::BUSINESS, 'biz-a'));
+        $this->assertTrue($capabilities->has('view_user', Scope::BUSINESS, 'biz-a'));
     }
 
     #[Test]

@@ -2,10 +2,10 @@
 
 declare(strict_types=1);
 
-namespace Tests\Authorization\Domain\Model;
+namespace Tests\Authorization\Voter;
 
 use InvalidArgumentException;
-use Iseazy\Security\Authorization\Domain\Model\PlatformSubject;
+use Iseazy\Security\Authorization\UI\Voter\PlatformSubject;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;

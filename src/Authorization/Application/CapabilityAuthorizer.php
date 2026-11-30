@@ -20,7 +20,8 @@ use Throwable;
  *
  * Security Model: FAIL-CLOSED, never throws
  * - No provider configured → false (warning capability_authorizer_no_provider)
- * - Empty or wildcard ('*') platform, or no contexts → false (warning capability_authorizer_invalid_request)
+ * - Empty user, invalid platform (empty, '*', comma-separated list or surrounding spaces)
+ *   or no contexts → false (warning capability_authorizer_invalid_request)
  * - Provider unavailable → false (warning capability_authorizer_provider_unavailable)
  * - Any other error → false (error capability_authorizer_unexpected_error)
  */
@@ -55,7 +56,7 @@ final readonly class CapabilityAuthorizer
             return false;
         }
 
-        if ($platformId === '' || $platformId === '*' || $contextIds === []) {
+        if ($userId === '' || !self::isValidPlatformId($platformId) || $contextIds === []) {
             $this->logger->warning('capability_authorizer_invalid_request', $logContext);
             return false;
         }
@@ -84,5 +85,17 @@ final readonly class CapabilityAuthorizer
             ]);
             return false;
         }
+    }
+
+    /**
+     * A single platform id: never empty, the wildcard, a list or padded with spaces.
+     * Same rule as PlatformSubject, so the provider never receives anything else.
+     */
+    private static function isValidPlatformId(string $platformId): bool
+    {
+        return $platformId !== ''
+            && $platformId !== '*'
+            && !str_contains($platformId, ',')
+            && trim($platformId) === $platformId;
     }
 }

@@ -118,7 +118,7 @@ final class CapabilityAuthorizerTest extends TestCase
         $provider = $this->createMock(CapabilityProvider::class);
         $provider->expects($this->never())->method('capabilities');
         $logger = $this->createMock(LoggerInterface::class);
-        $logger->expects($this->exactly(3))
+        $logger->expects($this->exactly(6))
             ->method('warning')
             ->with('capability_authorizer_invalid_request', $this->anything());
         $authorizer = new CapabilityAuthorizer(capabilityProvider: $provider, logger: $logger);
@@ -138,6 +138,27 @@ final class CapabilityAuthorizerTest extends TestCase
             scope: Scope::PLATFORM,
             contextIds: ['*'],
         );
+        $platformList = $authorizer->isGranted(
+            userId: self::USER_ID,
+            platformId: 'plat-A,plat-B',
+            action: 'view_user',
+            scope: Scope::PLATFORM,
+            contextIds: ['plat-A'],
+        );
+        $paddedPlatform = $authorizer->isGranted(
+            userId: self::USER_ID,
+            platformId: ' plat-B',
+            action: 'view_user',
+            scope: Scope::PLATFORM,
+            contextIds: ['plat-B'],
+        );
+        $withoutUser = $authorizer->isGranted(
+            userId: '',
+            platformId: self::PLATFORM_ID,
+            action: 'view_user',
+            scope: Scope::PLATFORM,
+            contextIds: [self::PLATFORM_ID],
+        );
         $withoutContexts = $authorizer->isGranted(
             userId: self::USER_ID,
             platformId: self::PLATFORM_ID,
@@ -149,6 +170,9 @@ final class CapabilityAuthorizerTest extends TestCase
         // ASSERT
         $this->assertFalse($withoutPlatform);
         $this->assertFalse($wildcardPlatform);
+        $this->assertFalse($platformList);
+        $this->assertFalse($paddedPlatform);
+        $this->assertFalse($withoutUser);
         $this->assertFalse($withoutContexts);
     }
 

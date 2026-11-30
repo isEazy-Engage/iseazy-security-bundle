@@ -54,7 +54,10 @@ final class Configuration implements ConfigurationInterface
                         ->end()
                         ->scalarNode('platform_url')
                             ->defaultNull()
-                            ->info('Platform base URL — auto-registers HttpCapabilityProvider when set together with service_api_key')
+                            ->info(
+                                'Platform base URL — auto-registers HttpCapabilityProvider'
+                                . ' when set together with service_api_key'
+                            )
                         ->end()
                         ->scalarNode('service_api_key')
                             ->defaultNull()

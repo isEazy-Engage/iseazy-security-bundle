@@ -329,7 +329,13 @@ final class CachedCapabilityProviderTest extends TestCase
         $this->innerProvider
             ->expects($this->exactly(2))
             ->method('capabilities')
-            ->willReturnCallback(function (string $userId, string $platformId) use ($platform1Capabilities, $platform2Capabilities) {
+            ->willReturnCallback(function (
+                string $userId,
+                string $platformId,
+            ) use (
+                $platform1Capabilities,
+                $platform2Capabilities,
+            ) {
                 return $platformId === 'platform-1' ? $platform1Capabilities : $platform2Capabilities;
             });
 

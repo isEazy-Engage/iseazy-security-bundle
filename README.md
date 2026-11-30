@@ -342,19 +342,38 @@ Attributes have the format `capability:{action}@{scope}:{context1,context2,...}`
      whatever the platform of the JWT. Pass the platform of the request (or of the record) already
      validated as an id, never the one of the token and never a raw header: the voter splits the
      context on commas, so `B,A` would be decided on B or A.
+     With several contexts the provider is asked once per platform.
    - `global`, `business`, `hierarchy` (or `platform` with a `*` context): pass a `PlatformSubject`
-     as subject, built with a platform id you have already resolved and validated (it rejects `*`,
-     lists and spaces). For `business`/`hierarchy`, prefer the real platform of the resource. Without it the platform of the token is used and the notice
-     `capability_voter_platform_from_token` is logged (deprecated, to be removed in a future major).
+     as subject. It **must be the platform the checked contexts belong to**: for `business` and
+     `hierarchy`, the platform of that business or hierarchy (of the record), not just the platform
+     of the request (see the matching rule below). Build it with an id you have already resolved
+     and validated: it rejects `*`, comma-separated lists and spaces. Without a `PlatformSubject`
+     the platform of the token is used and the notice `capability_voter_platform_from_token` is
+     logged (deprecated, to be removed in a future major).
 4. `CapabilityAuthorizer::isGranted($userId, $platformId, $action, $scope, $contextIds)` asks
-   `CapabilityProvider::capabilities($userId, $platformId)` and grants if any capability matches
-   (`Capability::matches()`: `global` covers everything, `platform` covers `business` and `hierarchy`).
+   `CapabilityProvider::capabilities($userId, $platformId)` and grants if any of those capabilities
+   matches any requested context.
+
+**Matching rule** (`Capability::matches($action, $scope, $contextId)`), all three conditions:
+
+- same action;
+- the capability scope covers the requested one: `global` covers all, `platform` covers
+  `platform`, `business` and `hierarchy`, `business` and `hierarchy` only themselves;
+- the capability context contains the requested context id, or `*`.
+
+So covering the scope is not enough: `view_user@platform:[plat-A]` does **not** grant
+`view_user@business:biz-1`, because `biz-1` is not in its context. `view_user@global:*`,
+`view_user@platform:*` or `view_user@business:*` do grant it — for any business. Since the
+capabilities are the ones the user has in the `PlatformSubject` platform, a wrong subject (e.g.
+the request platform A for a business of B) lets a wildcard the user holds in A grant the business
+of B.
 
 ```php
-use Iseazy\Security\Authorization\Domain\Model\PlatformSubject;
+use Iseazy\Security\Authorization\UI\Voter\PlatformSubject;
 
 $this->denyAccessUnlessGranted('capability:view_business@platform:' . $platformId);
-$this->denyAccessUnlessGranted('capability:view_user@business:biz-123', new PlatformSubject($platformId));
+// $business->platformId(): the platform the business belongs to
+$this->denyAccessUnlessGranted('capability:view_user@business:' . $business->id(), new PlatformSubject($business->platformId()));
 $this->denyAccessUnlessGranted('capability:manage_business@global:*', new PlatformSubject($platformId));
 ```
 

@@ -50,14 +50,14 @@ Simple authenticators for Symfony Security:
 ```
 Authorization/
 ├── Domain/           # Core business logic, no framework dependencies
-│   ├── Model/        # Capability, Capabilities, Scope, PlatformSubject (value objects)
+│   ├── Model/        # Capability, Capabilities, Scope (value objects)
 │   ├── Service/      # Ports (interfaces): CapabilityProvider, AuthorizationUser
 │   └── Exception/    # Domain exceptions
 ├── Infrastructure/   # Driven adapters (outbound)
 │   ├── HttpCapabilityProvider.php    # Fetches capabilities from Platform API
 │   └── CachedCapabilityProvider.php  # PSR-6 cache decorator
 ├── UI/               # Driving adapters (inbound)
-│   └── Voter/        # CapabilityVoter (Symfony Security integration)
+│   └── Voter/        # CapabilityVoter (Symfony Security integration), PlatformSubject (its subject)
 └── Application/      # CapabilityAuthorizer (generic capability decision, used by the voter and consumers)
 ```
 
@@ -71,7 +71,8 @@ Authorization/
    (or a `global`/`business`/`hierarchy` attribute with a `PlatformSubject` as subject)
 2. Symfony Security invokes `CapabilityVoter` (UI/Driving Adapter). `InternalServiceUser` is granted
 3. Voter picks the **explicit platform**: with `platform` scope each context is its own platform;
-   otherwise the `PlatformSubject` (fallback: token platform, deprecated, logged)
+   otherwise the `PlatformSubject`, which must be the platform the contexts belong to
+   (fallback: token platform, deprecated, logged)
 4. Voter calls `CapabilityAuthorizer::isGranted()` (Application), which calls
    `CapabilityProvider->capabilities($userId, $platformId)` (Port, no roles)
 5. The provider resolves the user's roles **in that platform** and returns empty without access

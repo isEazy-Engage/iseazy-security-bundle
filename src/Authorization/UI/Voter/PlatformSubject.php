@@ -2,20 +2,27 @@
 
 declare(strict_types=1);
 
-namespace Iseazy\Security\Authorization\Domain\Model;
+namespace Iseazy\Security\Authorization\UI\Voter;
 
 use InvalidArgumentException;
 
 /**
  * Subject that tells the CapabilityVoter on which platform a capability check is decided.
  *
+ * It is the input of the Symfony Security adapter (the subject of isGranted() /
+ * denyAccessUnlessGranted()); outside the voter, call CapabilityAuthorizer with the platform id.
+ *
  * Only needed for GLOBAL, BUSINESS and HIERARCHY attributes: a PLATFORM attribute already
  * carries its platform as context ('capability:edit_task@platform:{platformId}').
  *
- * Pass a platform id the microservice has already resolved and validated (never a raw header
- * value). For BUSINESS/HIERARCHY checks, prefer the real platform of the resource: a PLATFORM or
- * GLOBAL capability in that platform covers any business or hierarchy requested.
- * The wildcard '*', comma-separated lists and surrounding spaces are rejected.
+ * The platform MUST be the one the checked contexts belong to: for BUSINESS/HIERARCHY, the
+ * platform of that business or hierarchy (of the record), never just the platform of the request.
+ * The check is decided with the capabilities the user has in this platform, and a wildcard
+ * capability among them ('x@global:*', 'x@platform:*', 'x@business:*') matches any context:
+ * with the wrong platform, a wildcard the user holds in A would grant a business of B.
+ *
+ * Pass a platform id already resolved and validated (never a raw header value). The wildcard
+ * '*', comma-separated lists and surrounding spaces are rejected.
  *
  * ```php
  * $this->denyAccessUnlessGranted(

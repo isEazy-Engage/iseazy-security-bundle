@@ -16,8 +16,10 @@ the `CapabilityProvider` port.
 - `Authorization\Application\CapabilityAuthorizer`: application service with the generic decision
   `isGranted(userId, platformId, action, scope, contextIds)`. Fail-closed, never throws. Registered
   by the bundle and autowirable by type, for consumers that need the decision outside the voter.
-- `Authorization\Domain\Model\PlatformSubject`: subject to pass to `isGranted()` /
-  `denyAccessUnlessGranted()` with the platform of a `global`, `business` or `hierarchy` check.
+- `Authorization\UI\Voter\PlatformSubject`: subject to pass to `isGranted()` /
+  `denyAccessUnlessGranted()` with the platform of a `global`, `business` or `hierarchy` check. It
+  must be the platform the checked contexts belong to (for a business or hierarchy, the platform of
+  that record): wildcard capabilities of that platform match any context.
 
 ### Changed
 - `CapabilityVoter` delegates the decision to `CapabilityAuthorizer` and uses the explicit platform:
@@ -32,9 +34,10 @@ the `CapabilityProvider` port.
   filter by the old names. The voter keeps `capability_voter_unexpected_error` only for its own
   unexpected errors, and adds `capability_voter_no_platform` (error, check without platform → deny)
   and `capability_voter_platform_from_token` (notice, see Deprecated).
-- `CapabilityAuthorizer` treats the `*` platform as an invalid request (deny), and `PlatformSubject`
-  rejects `*`, comma-separated lists and surrounding spaces: the provider never receives a
-  wildcard as platform.
+- `CapabilityAuthorizer` treats an empty user, or a platform that is empty, `*`, a comma-separated
+  list or padded with spaces, as an invalid request (deny); `PlatformSubject` rejects the same
+  platform values: the provider only ever receives a single platform id.
+- With `platform` scope and several contexts, the voter asks the provider once per platform.
 
 ### Removed
 - **BREAKING:** configuration option `iseazy_security.authorization.voter_enabled`. A configuration
@@ -61,7 +64,8 @@ the `CapabilityProvider` port.
 2. Own `CapabilityProvider` implementations: drop the `$roles` parameter, resolve the user's roles
    in `$platformId` and return `Capabilities::empty()` when the user has no access to it.
 3. `capability:x@platform:{id}` attributes: pass the platform of the request or of the record,
-   never the platform of the token. Pass `PlatformSubject` for the other scopes.
+   never the platform of the token. For the other scopes pass a `PlatformSubject` with the platform
+   the business or hierarchy belongs to.
 
 ## [3.0.0] - 2026-11-17
 

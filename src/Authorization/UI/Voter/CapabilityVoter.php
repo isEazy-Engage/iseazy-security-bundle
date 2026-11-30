@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Iseazy\Security\Authorization\UI\Voter;
 
 use Iseazy\Security\Authorization\Application\CapabilityAuthorizer;
-use Iseazy\Security\Authorization\Domain\Model\PlatformSubject;
 use Iseazy\Security\Authorization\Domain\Model\Scope;
 use Iseazy\Security\Authorization\Domain\Service\AuthorizationUser;
 use Iseazy\Security\Authorization\Domain\Service\InternalServiceUser;
@@ -30,9 +29,11 @@ use Throwable;
  * Platform of the check (explicit, never the roles of the token):
  * - PLATFORM scope: each context of the attribute is its own platform
  *   ('capability:edit_task@platform:B' is decided with the user's capabilities in B,
- *   whatever the platform of the token).
+ *   whatever the platform of the token). With several contexts the provider is asked once per
+ *   platform (a cache hit each with CachedCapabilityProvider).
  * - GLOBAL, BUSINESS, HIERARCHY scopes (or PLATFORM with a '*' context): the platform of
- *   the PlatformSubject passed as subject. Without it, the platform of the token is used
+ *   the PlatformSubject passed as subject, which MUST be the platform the contexts belong to
+ *   (see PlatformSubject). Without it, the platform of the token is used
  *   and logged (capability_voter_platform_from_token): deprecated, to be removed in a
  *   future major version.
  *
