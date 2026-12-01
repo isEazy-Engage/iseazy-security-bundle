@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.1] - 2026-12-01
+
+A provider tells "no access to the platform" apart from "access but no capabilities", so a
+consumer can check that the user belongs to a platform through its `CapabilityProvider`.
+
+### Added
+- `Capabilities::noAccess()` and `Capabilities::hasPlatformAccess()`. `Capabilities::empty()` keeps
+  meaning "access but no capabilities". `add()`, `merge()`, `filterByActions()` and
+  `CapabilityFilter` keep the access state; a collection without access cannot hold capabilities
+  (`InvalidCapabilityException('capabilities_without_platform_access')`).
+
+### Changed
+- The `CapabilityProvider` contract: return `Capabilities::noAccess()` when the user has no access
+  to `$platformId` (before: `Capabilities::empty()`).
+- `HttpCapabilityProvider` requires a boolean `hasAccess` in the response of
+  `/internal/api/v1/users/{userId}/capabilities` (`false` → `Capabilities::noAccess()`); without it
+  the response is malformed (`http_capability_provider_malformed_response`, deny).
+- `CachedCapabilityProvider` stores `{hasPlatformAccess, capabilities}`; entries in another format
+  (the former bare list) are discarded and recalculated.
+
+### Upgrade from 4.0.0
+1. Platform: return `Capabilities::noAccess()` from its provider when the user has no access to
+   the platform, and `hasAccess` in `/internal/api/v1/users/{userId}/capabilities`.
+2. Deploy Platform before the consumers: with 4.0.1, a Platform without `hasAccess` makes every
+   capability check of the consumers deny.
+
 ## [4.0.0] - 2026-12-01
 
 Capability decisions are taken on the **explicit platform** of each check (the one the
@@ -38,11 +64,6 @@ Major version: it changes the configuration, the `CapabilityProvider` port and t
   `denyAccessUnlessGranted()` with the platform of a `global`, `business` or `hierarchy` check. It
   must be the platform the checked contexts belong to (for a business or hierarchy, the platform of
   that record): wildcard capabilities of that platform match any context.
-- `Capabilities::noAccess()` and `Capabilities::hasPlatformAccess()`: a provider tells "no access to
-  the platform" (`noAccess()`) apart from "access but no capabilities" (`empty()`), so a consumer
-  can check that the user belongs to a platform through its `CapabilityProvider`. `add()`, `merge()`,
-  `filterByActions()` and `CapabilityFilter` keep the access state; a collection without access
-  cannot hold capabilities (`InvalidCapabilityException`).
 
 ### Changed
 - **BREAKING:** requires PHP `>=8.5` (all the consumers already run on 8.5); `config.platform.php`
@@ -137,13 +158,7 @@ Major version: it changes the configuration, the `CapabilityProvider` port and t
 - Without `authorization`, `capability:` attributes are **denied** (before: granted).
   `InternalServiceUser` is still granted.
 - The `CapabilityProvider` contract requires the roles of the user in the requested platform and
-  `Capabilities::noAccess()` when the user has no access to it: the platform may come from the client.
-- `HttpCapabilityProvider` requires a boolean `hasAccess` in the response of
-  `/internal/api/v1/users/{userId}/capabilities` (`false` → `Capabilities::noAccess()`); without it
-  the response is malformed (`http_capability_provider_malformed_response`, deny). Deploy Platform
-  with the field before the consumers.
-- `CachedCapabilityProvider` stores `{hasPlatformAccess, capabilities}`; entries in another format
-  (the former bare list) are discarded and recalculated.
+  an empty set when the user has no access to it: the platform may come from the client.
 
 ### Upgrade from 3.x
 0. Check that `IDAM_URI` is `https` in production, or set `jwt.require_https: false` if it is an
@@ -168,9 +183,7 @@ Major version: it changes the configuration, the `CapabilityProvider` port and t
 4. User classes: remove `platformId()` from the classes that only had it for the bundle, and drop
    the `$platformId` parameter of `createFromApiKey()`.
 5. Own `CapabilityProvider` implementations: drop the `$roles` parameter, resolve the user's roles
-   in `$platformId` and return `Capabilities::noAccess()` when the user has no access to it
-   (`Capabilities::empty()` only when it has access but no capabilities). Platform: return
-   `hasAccess` in `/internal/api/v1/users/{userId}/capabilities`.
+   in `$platformId` and return `Capabilities::empty()` when the user has no access to it.
 6. `capability:x@platform:{id}` attributes: pass the platform of the request or of the record,
    never the platform of the token. For the other scopes pass a `PlatformSubject` with the platform
    the business or hierarchy belongs to: without it the check is now denied. Build attributes that
