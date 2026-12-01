@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**iseazy/security** is a Symfony 7.4 bundle providing authentication and authorization for IsEazy microservices. Current version: 4.0.0 (Symfony 7.4). Symfony 6.4 consumers use 2.x
+**iseazy/security** is a Symfony 7.4 bundle providing authentication and authorization for IsEazy microservices. Current version: 4.0.1 (Symfony 7.4). Symfony 6.4 consumers use 2.x
 
 **Stack:** PHP 8.5+, Symfony 7.4, PHPUnit 11.5, PSR-12
 
@@ -194,9 +194,12 @@ See `README.md` sections "Scenario 1" and "Scenario 2" for detailed setup.
 
 ## Version Notes
 
-**v4.0.0 (current):**
+**v4.0.1 (current):**
+- `Capabilities::noAccess()` / `hasPlatformAccess()`: the provider returns `noAccess()` without access; `HttpCapabilityProvider` requires `hasAccess`
+
+**v4.0.0:**
 - `CapabilityAuthorizer` (Application) and `PlatformSubject`; the voter decides on the explicit platform
-- `CapabilityProvider::capabilities(userId, platformId)` without roles; provider returns `noAccess()` without access (`hasPlatformAccess()`)
+- `CapabilityProvider::capabilities(userId, platformId)` without roles; provider returns empty without access (`noAccess()` since 4.0.1)
 - `voter_enabled` removed; fail-closed without provider (`InternalServiceUser` still granted)
 - JWT only accepts access tokens (`typ: Bearer`); API Key constant-time and never empty;
   `HttpCapabilityProvider` never follows redirects; no token-platform fallback; hashed cache keys
