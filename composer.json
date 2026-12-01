@@ -1,6 +1,8 @@
 {
   "name": "iseazy/security",
+  "description": "Authentication (Keycloak JWT and API key) and capability-based authorization for the IsEazy microservices",
   "type": "symfony-bundle",
+  "license": "proprietary",
   "autoload": {
     "psr-4": {
       "Iseazy\\Security\\": "src/"
@@ -17,21 +19,21 @@
     }
   ],
   "require": {
-    "php": ">=8.3",
-    "symfony/security-http": "^7.4",
+    "php": ">=8.5",
+    "symfony/security-http": "^7.4.24",
     "symfony/config": "^7.4",
     "symfony/dependency-injection": "^7.4",
     "symfony/yaml": "^7.4",
-    "firebase/php-jwt": "v7.0.5",
+    "firebase/php-jwt": "^7.0.5",
     "symfony/http-foundation": "^7.4",
     "symfony/security-bundle": "^7.4",
     "symfony/uid": "^7.4",
     "symfony/cache": "^7.4",
-    "symfony/http-client": "^7.4",
-    "psr/cache": "3.0.0",
-    "psr/log": "3.0.2",
-    "symfony/http-kernel": "^7.4",
-    "symfony/security-core": "^7.4"
+    "symfony/http-client": "^7.4.24",
+    "psr/cache": "^3.0",
+    "psr/log": "^3.0",
+    "symfony/http-kernel": "^7.4.24",
+    "symfony/security-core": "^7.4.24"
   },
   "extra": {
     "symfony": {
@@ -46,5 +48,10 @@
   "scripts": {
     "cs": "phpcs --standard=PSR12 src tests",
     "cbf": "phpcbf --standard=PSR12 src tests"
+  },
+  "config": {
+    "platform": {
+      "php": "8.5.0"
+    }
   }
 }

@@ -7,14 +7,14 @@ namespace Tests\Authorization\Domain\Model;
 use Iseazy\Security\Authorization\Domain\Model\Capabilities;
 use Iseazy\Security\Authorization\Domain\Model\Capability;
 use Iseazy\Security\Authorization\Domain\Model\Scope;
+use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
 /**
  * Unit tests for the Capabilities collection.
- *
- * @covers \Iseazy\Security\Authorization\Model\Capabilities
  */
+#[CoversClass(Capabilities::class)]
 final class CapabilitiesTest extends TestCase
 {
     #[Test]

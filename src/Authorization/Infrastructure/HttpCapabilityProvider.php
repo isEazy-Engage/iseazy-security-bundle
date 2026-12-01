@@ -34,6 +34,8 @@ use Throwable;
  * - API Key authentication for service-to-service communication
  * - Configurable timeout (default 3 seconds) to prevent blocking
  * - Single retry on timeout or 5xx errors with exponential backoff
+ * - Redirects are never followed (the API key must not leave the configured host)
+ * - Use an https platformUrl outside a private network: the API key travels in a header
  *
  * Configuration Example (services.yaml):
  * ```yaml
@@ -44,7 +46,6 @@ use Throwable;
  *     $httpClient: '@http_client'
  *     $logger: '@logger'
  *     $timeoutSeconds: 3
- *     $failClosed: true
  * ```
  *
  * @see CapabilityProvider Port interface
@@ -62,7 +63,6 @@ final readonly class HttpCapabilityProvider implements CapabilityProvider
      * @param HttpClientInterface $httpClient Symfony HTTP client for making requests
      * @param LoggerInterface $logger Logger for error tracking (defaults to NullLogger)
      * @param int $timeoutSeconds Request timeout in seconds (default: 3)
-     * @param bool $failClosed Whether to fail closed on errors (default: true)
      */
     public function __construct(
         private string $platformUrl,
@@ -70,7 +70,6 @@ final readonly class HttpCapabilityProvider implements CapabilityProvider
         private HttpClientInterface $httpClient,
         private LoggerInterface $logger = new NullLogger(),
         private int $timeoutSeconds = self::DEFAULT_TIMEOUT_SECONDS,
-        private bool $failClosed = true,
         private int $retryBackoffMs = self::RETRY_BACKOFF_MS,
     ) {
     }
@@ -82,6 +81,7 @@ final readonly class HttpCapabilityProvider implements CapabilityProvider
      * with API Key authentication. Implements retry logic for transient failures.
      *
      * Error Handling (Fail-Closed):
+     * - 3xx: Throws exception (redirects are not followed)
      * - 401/403: Throws exception (authentication/authorization failure)
      * - 4xx: Throws exception (client error)
      * - 5xx: Retries once, then throws exception (server error)
@@ -90,25 +90,12 @@ final readonly class HttpCapabilityProvider implements CapabilityProvider
      *
      * @param string $userId The unique identifier of the user
      * @param string $platformId The unique identifier of the platform context
-     * @param array<string> $roles User roles forwarded to Platform for Source A capability calculation
      *
      * @return Capabilities The collection of capabilities from Platform API
      *
      * @throws CapabilityProviderUnavailableException On any error (fail-closed)
      */
-    public function capabilities(string $userId, string $platformId, array $roles = []): Capabilities
-    {
-        try {
-            return $this->fetchCapabilities($userId, $platformId, $roles);
-        } catch (CapabilityProviderUnavailableException $e) {
-            if (!$this->failClosed) {
-                return Capabilities::empty();
-            }
-            throw $e;
-        }
-    }
-
-    private function fetchCapabilities(string $userId, string $platformId): Capabilities
+    public function capabilities(string $userId, string $platformId): Capabilities
     {
         $url = sprintf(
             '%s/internal/api/v1/users/%s/capabilities?platformUid=%s',
@@ -130,6 +117,9 @@ final readonly class HttpCapabilityProvider implements CapabilityProvider
                         'Accept' => 'application/json',
                     ],
                     'timeout' => $this->timeoutSeconds,
+                    // Never follow redirects: Symfony HttpClient only strips Authorization/Cookie on a
+                    // redirect to another host, so X-API-Key would be sent to wherever it points.
+                    'max_redirects' => 0,
                 ]);
 
                 $statusCode = $response->getStatusCode();
@@ -137,6 +127,17 @@ final readonly class HttpCapabilityProvider implements CapabilityProvider
                 // Success: 200 OK
                 if ($statusCode === 200) {
                     return $this->parseResponse($response->getContent());
+                }
+
+                // Redirects: refused (don't follow, don't retry)
+                if ($statusCode >= 300 && $statusCode < 400) {
+                    $this->logger->error('http_capability_provider_redirect_refused', [
+                        'user_id' => $userId,
+                        'platform_id' => $platformId,
+                        'status_code' => $statusCode,
+                    ]);
+
+                    throw CapabilityProviderUnavailableException::unavailable();
                 }
 
                 // Client errors: 4xx (don't retry)
@@ -163,6 +164,15 @@ final readonly class HttpCapabilityProvider implements CapabilityProvider
 
                     throw CapabilityProviderUnavailableException::unavailable();
                 }
+
+                // Any other status (1xx, 2xx other than 200): unexpected, don't retry
+                $this->logger->error('http_capability_provider_unexpected_status', [
+                    'user_id' => $userId,
+                    'platform_id' => $platformId,
+                    'status_code' => $statusCode,
+                ]);
+
+                throw CapabilityProviderUnavailableException::unavailable();
             } catch (TimeoutException $e) {
                 $this->logger->error('http_capability_provider_timeout', [
                     'user_id' => $userId,
@@ -209,7 +219,7 @@ final readonly class HttpCapabilityProvider implements CapabilityProvider
 
             if (!is_array($data) || !isset($data['capabilities']) || !is_array($data['capabilities'])) {
                 $this->logger->error('http_capability_provider_malformed_response', [
-                    'content_preview' => substr($content, 0, 200),
+                    'content_length' => strlen($content),
                 ]);
 
                 throw CapabilityProviderUnavailableException::unavailable();

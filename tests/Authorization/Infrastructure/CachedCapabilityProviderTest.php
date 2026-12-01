@@ -15,6 +15,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Cache\CacheItemInterface;
 use Psr\Cache\CacheItemPoolInterface;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 
 final class CachedCapabilityProviderTest extends TestCase
@@ -32,6 +33,30 @@ final class CachedCapabilityProviderTest extends TestCase
     }
 
     #[Test]
+    public function testShouldCallTheInnerProviderWithoutRoles(): void
+    {
+        // ARRANGE
+        $this->innerProvider = $this->createMock(CapabilityProvider::class);
+        $this->innerProvider
+            ->expects($this->once())
+            ->method('capabilities')
+            ->willReturnCallback(function (mixed ...$arguments): Capabilities {
+                $this->assertSame([self::USER_ID, self::PLATFORM_ID], $arguments);
+
+                return Capabilities::empty();
+            });
+
+        $provider = new CachedCapabilityProvider(
+            inner: $this->innerProvider,
+            cache: $this->cache,
+            ttlSeconds: 900,
+        );
+
+        // ACT
+        $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+    }
+
+    #[Test]
     public function testCacheMissCallsInnerAndCaches(): void
     {
         // ARRANGE
@@ -43,7 +68,7 @@ final class CachedCapabilityProviderTest extends TestCase
         $this->innerProvider
             ->expects($this->once())
             ->method('capabilities')
-            ->with(self::USER_ID, self::PLATFORM_ID, [])
+            ->with(self::USER_ID, self::PLATFORM_ID)
             ->willReturn($capabilities);
 
         $provider = new CachedCapabilityProvider(
@@ -60,7 +85,7 @@ final class CachedCapabilityProviderTest extends TestCase
         $this->assertCount(1, $result);
         $this->assertTrue($result->has('view_user', Scope::BUSINESS, 'biz-a'));
 
-        $cacheKey = 'capabilities__user__' . self::PLATFORM_ID . '__' . self::USER_ID;
+        $cacheKey = self::cacheKey('capabilities__user', self::PLATFORM_ID, self::USER_ID);
         $item = $this->cache->getItem($cacheKey);
         $this->assertTrue($item->isHit());
     }
@@ -175,7 +200,7 @@ final class CachedCapabilityProviderTest extends TestCase
         $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
 
         // ASSERT
-        $cacheKey = 'capabilities__user__' . self::PLATFORM_ID . '__' . self::USER_ID;
+        $cacheKey = self::cacheKey('capabilities__user', self::PLATFORM_ID, self::USER_ID);
         $item = $this->cache->getItem($cacheKey);
         $this->assertTrue($item->isHit());
     }
@@ -206,7 +231,7 @@ final class CachedCapabilityProviderTest extends TestCase
         // ASSERT
         $this->assertInstanceOf(Capabilities::class, $result);
 
-        $expectedKey = 'capabilities__user__platform_abc_xyz_test__user_domain_123_test_space_here_x__y_';
+        $expectedKey = self::cacheKey('capabilities__user', $platformIdWithProhibited, $userIdWithProhibited);
         $item = $this->cache->getItem($expectedKey);
         $this->assertTrue($item->isHit());
     }
@@ -305,7 +330,13 @@ final class CachedCapabilityProviderTest extends TestCase
         $this->innerProvider
             ->expects($this->exactly(2))
             ->method('capabilities')
-            ->willReturnCallback(function (string $userId, string $platformId) use ($platform1Capabilities, $platform2Capabilities) {
+            ->willReturnCallback(function (
+                string $userId,
+                string $platformId,
+            ) use (
+                $platform1Capabilities,
+                $platform2Capabilities,
+            ) {
                 return $platformId === 'platform-1' ? $platform1Capabilities : $platform2Capabilities;
             });
 
@@ -346,7 +377,7 @@ final class CachedCapabilityProviderTest extends TestCase
         $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
 
         // ASSERT
-        $expectedKey = $customPrefix . '__' . self::PLATFORM_ID . '__' . self::USER_ID;
+        $expectedKey = self::cacheKey($customPrefix, self::PLATFORM_ID, self::USER_ID);
         $item = $this->cache->getItem($expectedKey);
         $this->assertTrue($item->isHit());
     }
@@ -441,5 +472,106 @@ final class CachedCapabilityProviderTest extends TestCase
         // ASSERT — inner provider result returned despite cache failure
         $this->assertInstanceOf(Capabilities::class, $result);
         $this->assertTrue($result->has('edit_user', Scope::GLOBAL, '*'));
+    }
+    /**
+     * @return array<string, array{first: array{string, string}, second: array{string, string}}>
+     */
+    public static function pairsThatCollidedWithASanitizedKeyProvider(): array
+    {
+        return [
+            'replaced_character' => ['first' => ['plat:1', 'user-1'], 'second' => ['plat_1', 'user-1']],
+            'moved_separator' => ['first' => ['plat__x', 'user-1'], 'second' => ['plat', 'x__user-1']],
+        ];
+    }
+
+    /**
+     * @param array{string, string} $first  [platformId, userId]
+     * @param array{string, string} $second [platformId, userId]
+     */
+    #[Test]
+    #[DataProvider('pairsThatCollidedWithASanitizedKeyProvider')]
+    public function testShouldNeverShareTheCacheEntryOfAnotherPlatformAndUser(array $first, array $second): void
+    {
+        // ARRANGE — the first pair holds a global capability, the second one nothing
+        $innerProvider = $this->createStub(CapabilityProvider::class);
+        $innerProvider->method('capabilities')->willReturnCallback(
+            static fn(string $userId, string $platformId): Capabilities => [$platformId, $userId] === $first
+                ? new Capabilities([new Capability('view_user', Scope::GLOBAL, ['*'])])
+                : Capabilities::empty()
+        );
+        $provider = new CachedCapabilityProvider(inner: $innerProvider, cache: $this->cache);
+        $provider->capabilities($first[1], $first[0]);
+
+        // ACT
+        $result = $provider->capabilities($second[1], $second[0]);
+
+        // ASSERT
+        $this->assertTrue($result->isEmpty());
+    }
+
+    #[Test]
+    public function testShouldRecalculateTheCapabilitiesAfterInvalidatingThem(): void
+    {
+        // ARRANGE — the capability is revoked after being cached
+        $this->innerProvider = $this->createMock(CapabilityProvider::class);
+        $this->innerProvider
+            ->expects($this->exactly(2))
+            ->method('capabilities')
+            ->willReturnOnConsecutiveCalls(
+                new Capabilities([new Capability('view_user', Scope::PLATFORM, [self::PLATFORM_ID])]),
+                Capabilities::empty(),
+            );
+        $provider = new CachedCapabilityProvider(inner: $this->innerProvider, cache: $this->cache);
+        $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+
+        // ACT
+        $provider->invalidate(self::USER_ID, self::PLATFORM_ID);
+        $result = $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+
+        // ASSERT
+        $this->assertTrue($result->isEmpty());
+    }
+
+    #[Test]
+    public function testShouldOnlyInvalidateThatUserInThatPlatform(): void
+    {
+        // ARRANGE
+        $this->innerProvider->method('capabilities')->willReturn(Capabilities::empty());
+        $provider = new CachedCapabilityProvider(inner: $this->innerProvider, cache: $this->cache);
+        $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+        $provider->capabilities(self::USER_ID, 'other-platform');
+
+        // ACT
+        $provider->invalidate(self::USER_ID, self::PLATFORM_ID);
+
+        // ASSERT
+        $invalidatedKey = self::cacheKey('capabilities__user', self::PLATFORM_ID, self::USER_ID);
+        $otherPlatformKey = self::cacheKey('capabilities__user', 'other-platform', self::USER_ID);
+        $this->assertFalse($this->cache->getItem($invalidatedKey)->isHit());
+        $this->assertTrue($this->cache->getItem($otherPlatformKey)->isHit());
+    }
+
+    #[Test]
+    public function testShouldLogAnErrorWhenTheInvalidationFails(): void
+    {
+        // ARRANGE — e.g. the cache server is down: the old capabilities may stay cached
+        $cachePool = $this->createStub(CacheItemPoolInterface::class);
+        $cachePool->method('deleteItem')->willReturn(false);
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())
+            ->method('error')
+            ->with(
+                'capability_cache_invalidation_failed',
+                ['user_id' => self::USER_ID, 'platform_id' => self::PLATFORM_ID]
+            );
+        $provider = new CachedCapabilityProvider(inner: $this->innerProvider, cache: $cachePool, logger: $logger);
+
+        // ACT
+        $provider->invalidate(self::USER_ID, self::PLATFORM_ID);
+    }
+
+    private static function cacheKey(string $prefix, string $platformId, string $userId): string
+    {
+        return $prefix . '__' . hash('sha256', strlen($platformId) . ':' . $platformId . $userId);
     }
 }

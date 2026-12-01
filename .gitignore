@@ -1,2 +1,22 @@
+# Local Docker setup
 /.docker/
 /docker-compose.yaml
+
+# Dependencies and tooling
+/vendor/
+/composer.phar
+/.phpunit.result.cache
+/.phpunit.cache/
+
+# IDE
+/.idea/
+/.vscode/
+
+# Secrets: never commit keys, credentials or environment files
+*.pem
+*.key
+*.p12
+.env
+.env.*
+!.env.dist
+auth.json

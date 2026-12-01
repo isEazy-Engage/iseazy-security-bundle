@@ -26,9 +26,15 @@ interface CapabilityProvider
     /**
      * Retrieves the capabilities for a given user in a specific platform context.
      *
-     * This method fetches all capabilities that the user has in the given platform.
-     * The roles parameter is optional and can be used by implementations to optimize
-     * capability resolution or apply role-based filtering.
+     * The capabilities MUST be calculated with the roles that the implementation itself
+     * resolves for the user in $platformId, never with the roles carried by the token:
+     * a user can hold different roles in each platform.
+     *
+     * PLATFORM ACCESS CONTRACT:
+     * If the user has no access to $platformId, implementations MUST return
+     * Capabilities::empty(). Callers may pass a platform that comes from the client
+     * (e.g. a request header), so this is what prevents operating on a platform the
+     * user does not belong to.
      *
      * FAIL-CLOSED CONTRACT:
      * Implementations MUST throw CapabilityProviderUnavailableException if they cannot
@@ -38,11 +44,10 @@ interface CapabilityProvider
      *
      * @param string $userId The unique identifier of the user (typically UUID from JWT)
      * @param string $platformId The unique identifier of the platform context (UUID)
-     * @param array<string> $roles Optional array of user roles from JWT (e.g., ['ROLE_USER', 'ROLE_PLATFORM_MANAGER'])
      *
      * @return Capabilities The collection of capabilities the user has in this platform
      *
      * @throws CapabilityProviderUnavailableException If capabilities cannot be determined (fail-closed)
      */
-    public function capabilities(string $userId, string $platformId, array $roles = []): Capabilities;
+    public function capabilities(string $userId, string $platformId): Capabilities;
 }

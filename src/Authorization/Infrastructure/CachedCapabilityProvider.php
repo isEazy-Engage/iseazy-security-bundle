@@ -6,9 +6,12 @@ namespace Iseazy\Security\Authorization\Infrastructure;
 
 use Iseazy\Security\Authorization\Domain\Exception\CapabilityProviderUnavailableException;
 use Iseazy\Security\Authorization\Domain\Model\Capabilities;
+use Iseazy\Security\Authorization\Domain\Service\CapabilityCacheInvalidator;
 use Iseazy\Security\Authorization\Domain\Service\CapabilityProvider;
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\Cache\InvalidArgumentException;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Throwable;
 
 /**
@@ -30,9 +33,16 @@ use Throwable;
  * - Cache errors are logged but don't prevent capability resolution
  *
  * PSR-6 Cache Key Format:
- * - Pattern: {keyPrefix}__{platformId}__{userId}
- * - Prohibited characters are replaced with underscores
- * - Example: "capabilities__user__abc123-def456__user-789xyz"
+ * - Pattern: {keyPrefix}__{sha256 of the (platformId, userId) pair}
+ * - Example: "capabilities__user__3f1c…" (64 hex characters)
+ *
+ * Invalidation: it is also the CapabilityCacheInvalidator of the bundle; call invalidate()
+ * when the capabilities of a user change.
+ *
+ * Security notes:
+ * - Without invalidation, a revoked capability stays granted until its entry expires (TTL)
+ * - Whoever can write to the cache pool can grant capabilities: use a pool not shared with
+ *   untrusted code, on a cache server not reachable from outside
  *
  * Configuration Example (services.yaml):
  * ```yaml
@@ -48,7 +58,7 @@ use Throwable;
  * @see CapabilityProvider Port interface
  * @see R-006 in TECHNICAL_ANALYSIS.md for PSR-6 key requirements
  */
-final readonly class CachedCapabilityProvider implements CapabilityProvider
+final readonly class CachedCapabilityProvider implements CapabilityProvider, CapabilityCacheInvalidator
 {
     private const int DEFAULT_TTL_SECONDS = 900; // 15 minutes
     private const string DEFAULT_KEY_PREFIX = 'capabilities__user';
@@ -73,7 +83,34 @@ final readonly class CachedCapabilityProvider implements CapabilityProvider
         private CacheItemPoolInterface $cache,
         private int $ttlSeconds = self::DEFAULT_TTL_SECONDS,
         private string $keyPrefix = self::DEFAULT_KEY_PREFIX,
+        private LoggerInterface $logger = new NullLogger(),
     ) {
+    }
+
+    /**
+     * Drops the cached capabilities of the user in the platform. A failure is logged as an error:
+     * the old capabilities (maybe a revoked one) stay cached until the TTL expires.
+     */
+    public function invalidate(string $userId, string $platformId): void
+    {
+        try {
+            $deleted = $this->cache->deleteItem($this->buildCacheKey($userId, $platformId));
+        } catch (Throwable $e) {
+            $this->logger->error('capability_cache_invalidation_failed', [
+                'user_id' => $userId,
+                'platform_id' => $platformId,
+                'exception' => $e->getMessage(),
+            ]);
+
+            return;
+        }
+
+        if (!$deleted) {
+            $this->logger->error('capability_cache_invalidation_failed', [
+                'user_id' => $userId,
+                'platform_id' => $platformId,
+            ]);
+        }
     }
 
     /**
@@ -89,13 +126,12 @@ final readonly class CachedCapabilityProvider implements CapabilityProvider
      *
      * @param string $userId The unique identifier of the user
      * @param string $platformId The unique identifier of the platform context
-     * @param array<string> $roles Optional array of user roles
      *
      * @return Capabilities The collection of capabilities (from cache or inner provider)
      *
      * @throws CapabilityProviderUnavailableException If inner provider fails (fail-closed)
      */
-    public function capabilities(string $userId, string $platformId, array $roles = []): Capabilities
+    public function capabilities(string $userId, string $platformId): Capabilities
     {
         $cacheKey = $this->buildCacheKey($userId, $platformId);
 
@@ -120,7 +156,7 @@ final readonly class CachedCapabilityProvider implements CapabilityProvider
 
         // Cache MISS or cache error: invoke inner provider
         try {
-            $capabilities = $this->inner->capabilities($userId, $platformId, $roles);
+            $capabilities = $this->inner->capabilities($userId, $platformId);
 
             // Cache the successful result
             $this->cacheCapabilities($cacheKey, $capabilities);
@@ -157,10 +193,12 @@ final readonly class CachedCapabilityProvider implements CapabilityProvider
     /**
      * Builds a PSR-6 compliant cache key.
      *
-     * Format: {keyPrefix}__{platformId}__{userId}
+     * Format: {keyPrefix}__{sha256(platformId, userId)}
      *
-     * PSR-6 prohibited characters (@, :, ,, {, }, (, ), /, \, space) are replaced
-     * with underscores to ensure compatibility.
+     * The ids are hashed, not sanitized: replacing characters or joining with a separator lets two
+     * different (platform, user) pairs share a key (e.g. "a:b" and "a_b", or "x__y" + "z" and
+     * "x" + "y__z"), and a user would then get the capabilities cached for another pair.
+     * The platform id is length-prefixed so the pair is encoded unambiguously.
      *
      * @param string $userId The user ID
      * @param string $platformId The platform ID
@@ -169,9 +207,8 @@ final readonly class CachedCapabilityProvider implements CapabilityProvider
      */
     private function buildCacheKey(string $userId, string $platformId): string
     {
-        $key = sprintf('%s__%s__%s', $this->keyPrefix, $platformId, $userId);
+        $prefix = str_replace(self::PSR6_PROHIBITED_CHARS, '_', $this->keyPrefix);
 
-        // Replace PSR-6 prohibited characters with underscores
-        return str_replace(self::PSR6_PROHIBITED_CHARS, '_', $key);
+        return sprintf('%s__%s', $prefix, hash('sha256', strlen($platformId) . ':' . $platformId . $userId));
     }
 }

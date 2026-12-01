@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-**iseazy/security** is a Symfony 7.4 bundle providing authentication and authorization for IsEazy microservices. Current version: 3.0.0 (Symfony 7.4). Symfony 6.4 consumers use 2.x
+**iseazy/security** is a Symfony 7.4 bundle providing authentication and authorization for IsEazy microservices. Current version: 4.0.0 (Symfony 7.4). Symfony 6.4 consumers use 2.x
 
-**Stack:** PHP 8.3+, Symfony 7.4, PHPUnit 12.2, PSR-12
+**Stack:** PHP 8.5+, Symfony 7.4, PHPUnit 11.5, PSR-12
 
 **Two Main Features:**
 1. **Authentication** (`Security\` namespace): JWT (Keycloak) + API Key authenticators
@@ -23,6 +23,8 @@ composer cbf
 
 # Syntax check
 php -l src/path/to/file.php
+
+# CI (.github/workflows/ci.yml): validate, tests, cs and audit on PHP 8.5, lowest and highest deps
 
 # Run tests (when PHPUnit is configured)
 vendor/bin/phpunit
@@ -57,8 +59,8 @@ Authorization/
 │   ├── HttpCapabilityProvider.php    # Fetches capabilities from Platform API
 │   └── CachedCapabilityProvider.php  # PSR-6 cache decorator
 ├── UI/               # Driving adapters (inbound)
-│   └── Voter/        # CapabilityVoter (Symfony Security integration)
-└── Application/      # Use cases (currently empty, may be used for CQRS)
+│   └── Voter/        # CapabilityVoter (Symfony Security integration), PlatformSubject (its subject)
+└── Application/      # CapabilityAuthorizer (generic capability decision, used by the voter and consumers)
 ```
 
 **Key Concepts:**
@@ -67,12 +69,20 @@ Authorization/
 - **Driven Adapter:** Exit point (Infrastructure layer) - `HttpCapabilityProvider`, `CachedCapabilityProvider`
 
 **Flow:**
-1. Controller calls `$this->denyAccessUnlessGranted('campaign.edit', $subject)`
-2. Symfony Security invokes `CapabilityVoter` (UI/Driving Adapter)
-3. Voter calls `CapabilityProvider->capabilities()` (Port)
-4. `HttpCapabilityProvider` fetches from Platform API (Infrastructure/Driven Adapter)
-5. `CapabilityFilter` filters restrictive capabilities by scope
-6. Voter grants/denies access
+1. Controller calls `$this->denyAccessUnlessGranted('capability:view_business@platform:{platformId}')`
+   (or a `global`/`business`/`hierarchy` attribute with a `PlatformSubject` as subject)
+2. Symfony Security invokes `CapabilityVoter` (UI/Driving Adapter). `InternalServiceUser` is granted
+3. Voter picks the **explicit platform**: with `platform` scope each context is its own platform;
+   otherwise the `PlatformSubject`, which must be the platform the contexts belong to
+   (without it → deny; the token platform is never used). Contexts must be single ids
+   (`CapabilityAttribute::of()` builds attributes from request values safely)
+4. Voter calls `CapabilityAuthorizer::isGranted()` (Application), which calls
+   `CapabilityProvider->capabilities($userId, $platformId)` (Port, no roles)
+5. The provider resolves the user's roles **in that platform** and returns empty without access
+   (`HttpCapabilityProvider` → Platform API; Platform → its database)
+6. `Capability::matches()` decides; any error or no provider → deny (fail-closed)
+
+The voter is always active (no `voter_enabled` option since 4.0) and never reads the token roles.
 
 ### Critical Architecture Decision: Service-to-Service Authentication
 
@@ -113,7 +123,7 @@ See `NOTES_ARCHITECTURE.md` for full architectural decision record.
 - `Authorization\Domain\`: Core models, ports, domain services
 - `Authorization\Infrastructure\`: Driven adapters (HTTP clients, cache, repositories)
 - `Authorization\UI\`: Driving adapters (Voters, Controllers)
-- `Authorization\Application\`: Application services (CQRS handlers) - currently unused
+- `Authorization\Application\`: Application services (`CapabilityAuthorizer`)
 
 ## Testing
 
@@ -145,24 +155,29 @@ public function testDescriptiveName(): void
 **Bundle Configuration:** `src/DependencyInjection/Configuration.php`
 
 **Auto-registered Services:**
-- `config/authorization.yaml` registers `CapabilityFilter` and `CapabilityVoter`
-- Consumer apps must register their own `CapabilityProvider` implementation
+- `config/services.yaml` registers `CapabilityFilter`; `IseazySecurityExtension` registers `CapabilityAuthorizer` and `CapabilityVoter` (always)
+- `authorization.http` → the bundle registers `HttpCapabilityProvider`; otherwise the app aliases its own `CapabilityProvider` (Platform)
+- `authorization.cache` decorates whichever `CapabilityProvider` is used (`iseazy_security.cached_capability_provider`), on the microservice's `cache.app` by default
+- `CapabilityCacheInvalidator` (port, `Domain/Service`): `CachedCapabilityProvider`, or `NullCapabilityCacheInvalidator` without cache
+- `DependencyInjection/Compiler/CapabilityProviderPass`: with `authorization` enabled, exactly one provider or the container does not compile
+- Sections are enabled by writing them (`canBeEnabled()`); no `GlobalAuthorizationListener`: consumers need an `access_control` rule for the API
 
 **Environment Variables:**
-- Authentication: `IDAM_URI`, `IDAM_EXPECTED_ISSUER_URI`, `IDAM_AUDIENCE`, `API_KEY`
-- Authorization: `PLATFORM_URL`, `PLATFORM_SERVICE_API_KEY`
+- Authentication: `IDAM_URI`, `IDAM_EXPECTED_ISSUER_URI`, `IDAM_AUDIENCE` (realm name), `API_KEY`, `API_KEY_ALTERNATIVE` (optional, key rotation)
+- JWT accepts access tokens (`typ: Bearer`) of any client of the realm (one Keycloak client per brand)
+- Authorization (`authorization.http` defaults): `PLATFORM_URL`, `PLATFORM_SERVICE_API_KEY`
 
 ## Two Usage Scenarios
 
 **Producer (Platform):** Has database with capabilities. Implements `CapabilityProvider` using database queries. Provides HTTP API for consumers.
 
-**Consumer (Task/Supervisor):** No capability database. Uses `HttpCapabilityProvider` to fetch from Platform. Optionally wraps with `CachedCapabilityProvider` decorator.
+**Consumer (Task/Supervisor):** No capability database. Enables `authorization.http` so the bundle uses `HttpCapabilityProvider` to fetch from Platform (cached by the bundle).
 
 See `README.md` sections "Scenario 1" and "Scenario 2" for detailed setup.
 
 ## Common Patterns
 
-**Fail-Closed Security:** All errors in `HttpCapabilityProvider` throw `CapabilityProviderUnavailableException`. Default behavior is deny on error (configurable via `fail_mode: closed`).
+**Fail-Closed Security:** All errors in `HttpCapabilityProvider` throw `CapabilityProviderUnavailableException`, and any error denies (there is no fail-open option).
 
 **Decorator Pattern:** `CachedCapabilityProvider` decorates any `CapabilityProvider` with PSR-6 caching. No changes to decorated provider needed.
 
@@ -179,7 +194,19 @@ See `README.md` sections "Scenario 1" and "Scenario 2" for detailed setup.
 
 ## Version Notes
 
-**v2.0.0 (current):**
+**v4.0.0 (current):**
+- `CapabilityAuthorizer` (Application) and `PlatformSubject`; the voter decides on the explicit platform
+- `CapabilityProvider::capabilities(userId, platformId)` without roles; provider returns empty without access
+- `voter_enabled` removed; fail-closed without provider (`InternalServiceUser` still granted)
+- JWT only accepts access tokens (`typ: Bearer`); API Key constant-time and never empty;
+  `HttpCapabilityProvider` never follows redirects; no token-platform fallback; hashed cache keys
+- Simplified configuration (`authorization.http`, cache for any provider, boot-time checks); removed
+  `GlobalAuthorizationListener`, `fail_mode` and the `platformId()` of the user interfaces
+
+**v3.0.0:**
+- Requires Symfony 7.4
+
+**v2.0.0:**
 - Added Authorization module with capability-based access control
 - Hexagonal architecture for Authorization
 - Backward compatible with v1.x (Security module unchanged)

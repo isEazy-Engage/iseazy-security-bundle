@@ -6,6 +6,7 @@ namespace Tests\Authorization\Infrastructure;
 
 use Iseazy\Security\Authorization\Domain\Exception\CapabilityProviderUnavailableException;
 use Iseazy\Security\Authorization\Domain\Model\Capabilities;
+use Iseazy\Security\Authorization\Domain\Model\Scope;
 use Iseazy\Security\Authorization\Infrastructure\HttpCapabilityProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -64,8 +65,8 @@ final class HttpCapabilityProviderTest extends TestCase
         // ASSERT
         $this->assertInstanceOf(Capabilities::class, $capabilities);
         $this->assertCount(2, $capabilities);
-        $this->assertTrue($capabilities->has('view_user', \Iseazy\Security\Authorization\Domain\Model\Scope::BUSINESS, 'biz-a'));
-        $this->assertTrue($capabilities->has('edit_user', \Iseazy\Security\Authorization\Domain\Model\Scope::GLOBAL, '*'));
+        $this->assertTrue($capabilities->has('view_user', Scope::BUSINESS, 'biz-a'));
+        $this->assertTrue($capabilities->has('edit_user', Scope::GLOBAL, '*'));
     }
 
     #[Test]
@@ -277,7 +278,9 @@ final class HttpCapabilityProviderTest extends TestCase
             ->method('error')
             ->with('http_capability_provider_malformed_response', $this->anything());
 
-        $httpClient = new MockHttpClient(new MockResponse(json_encode(['data' => 'wrong structure']), ['http_code' => 200]));
+        $httpClient = new MockHttpClient(
+            new MockResponse(json_encode(['data' => 'wrong structure']), ['http_code' => 200])
+        );
 
         $provider = new HttpCapabilityProvider(
             platformUrl: self::PLATFORM_URL,
@@ -318,11 +321,88 @@ final class HttpCapabilityProviderTest extends TestCase
     }
 
     #[Test]
+    public function testShouldNeverFollowRedirects(): void
+    {
+        // ARRANGE
+        $requestCallback = function (string $method, string $url, array $options) {
+            $this->assertSame(0, $options['max_redirects']);
+
+            return new MockResponse(json_encode(['capabilities' => []]), ['http_code' => 200]);
+        };
+
+        $provider = new HttpCapabilityProvider(
+            platformUrl: self::PLATFORM_URL,
+            serviceApiKey: self::SERVICE_API_KEY,
+            httpClient: new MockHttpClient($requestCallback),
+            logger: $this->logger,
+        );
+
+        // ACT & ASSERT - verified by callback
+        $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+    }
+
+    #[Test]
+    public function testShouldThrowWithoutRetryingWhenPlatformRedirects(): void
+    {
+        // ARRANGE — a redirect to another host must not take the API key with it
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())
+            ->method('error')
+            ->with('http_capability_provider_redirect_refused', $this->callback(
+                static fn(array $context): bool => $context['status_code'] === 302
+            ));
+        $httpClient = new MockHttpClient([
+            new MockResponse('', ['http_code' => 302, 'response_headers' => ['Location' => 'https://evil.test/']]),
+        ]);
+
+        $provider = new HttpCapabilityProvider(
+            platformUrl: self::PLATFORM_URL,
+            serviceApiKey: self::SERVICE_API_KEY,
+            httpClient: $httpClient,
+            logger: $logger,
+            retryBackoffMs: 0,
+        );
+
+        // ACT
+        try {
+            $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+            $this->fail('A redirect must make the provider unavailable');
+        } catch (CapabilityProviderUnavailableException) {
+            // ASSERT
+            $this->assertSame(1, $httpClient->getRequestsCount());
+        }
+    }
+
+    #[Test]
+    public function testShouldThrowWithoutRetryingOnAnUnexpectedSuccessStatus(): void
+    {
+        // ARRANGE
+        $httpClient = new MockHttpClient([new MockResponse('', ['http_code' => 204])]);
+        $provider = new HttpCapabilityProvider(
+            platformUrl: self::PLATFORM_URL,
+            serviceApiKey: self::SERVICE_API_KEY,
+            httpClient: $httpClient,
+            logger: $this->logger,
+            retryBackoffMs: 0,
+        );
+
+        // ACT
+        try {
+            $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+            $this->fail('An unexpected status must make the provider unavailable');
+        } catch (CapabilityProviderUnavailableException) {
+            // ASSERT
+            $this->assertSame(1, $httpClient->getRequestsCount());
+        }
+    }
+
+    #[Test]
     public function testSendsUserIdInPathAndPlatformIdInQueryString(): void
     {
         // ARRANGE
         $requestCallback = function (string $method, string $url, array $options) {
-            $expectedUrl = self::PLATFORM_URL . '/internal/api/v1/users/' . urlencode(self::USER_ID) . '/capabilities?platformUid=' . urlencode(self::PLATFORM_ID);
+            $expectedUrl = self::PLATFORM_URL . '/internal/api/v1/users/' . urlencode(self::USER_ID)
+                . '/capabilities?platformUid=' . urlencode(self::PLATFORM_ID);
             $this->assertEquals($expectedUrl, $url);
             $this->assertEquals('GET', $method);
 
@@ -363,52 +443,6 @@ final class HttpCapabilityProviderTest extends TestCase
     }
 
     #[Test]
-    public function testReturnsEmptyCapabilitiesInFailOpenModeWhenProviderUnavailable(): void
-    {
-        // ARRANGE
-        $httpClient = new MockHttpClient(new MockResponse('', ['http_code' => 503]));
-
-        $provider = new HttpCapabilityProvider(
-            platformUrl: self::PLATFORM_URL,
-            serviceApiKey: self::SERVICE_API_KEY,
-            httpClient: $httpClient,
-            logger: $this->logger,
-            failClosed: false,
-            retryBackoffMs: 0,
-        );
-
-        // ACT
-        $capabilities = $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
-
-        // ASSERT
-        $this->assertInstanceOf(Capabilities::class, $capabilities);
-        $this->assertTrue($capabilities->isEmpty());
-    }
-
-    #[Test]
-    public function testReturnsEmptyCapabilitiesInFailOpenModeWhenTimeoutOccurs(): void
-    {
-        // ARRANGE
-        $httpClient = $this->createMock(HttpClientInterface::class);
-        $httpClient->method('request')->willThrowException(new TimeoutException('Timeout'));
-
-        $provider = new HttpCapabilityProvider(
-            platformUrl: self::PLATFORM_URL,
-            serviceApiKey: self::SERVICE_API_KEY,
-            httpClient: $httpClient,
-            logger: $this->logger,
-            failClosed: false,
-            retryBackoffMs: 0,
-        );
-
-        // ACT
-        $capabilities = $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
-
-        // ASSERT
-        $this->assertTrue($capabilities->isEmpty());
-    }
-
-    #[Test]
     public function testSucceedsOnSecondAttemptAfterTimeout(): void
     {
         // ARRANGE
@@ -445,7 +479,7 @@ final class HttpCapabilityProviderTest extends TestCase
         // ASSERT
         $this->assertSame(2, $callCount);
         $this->assertCount(1, $capabilities);
-        $this->assertTrue($capabilities->has('view_user', \Iseazy\Security\Authorization\Domain\Model\Scope::BUSINESS, 'biz-a'));
+        $this->assertTrue($capabilities->has('view_user', Scope::BUSINESS, 'biz-a'));
     }
 
     #[Test]

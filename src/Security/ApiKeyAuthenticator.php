@@ -16,10 +16,19 @@ use Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge;
 
 final class ApiKeyAuthenticator extends AbstractAuthenticator
 {
+    /**
+     * @param string $apiKey Key sent to other microservices and accepted from them (API_KEY)
+     * @param string|null $alternativeApiKey Extra key also accepted (API_KEY_ALTERNATIVE, optional),
+     *                                       only to rotate the shared key without a coordinated
+     *                                       deploy: 1) every microservice accepts the new one here,
+     *                                       2) each one switches API_KEY to the new one and keeps
+     *                                       the old one here, 3) the old one is removed
+     */
     public function __construct(
         private readonly string $apiKey,
         private readonly string $userFactory,
-        private readonly LoggerInterface $logger
+        private readonly LoggerInterface $logger,
+        private readonly ?string $alternativeApiKey = null
     ) {
         if (!is_subclass_of($userFactory, ApiKeyUserFactoryInterface::class)) {
             throw new \LogicException(
@@ -39,40 +48,59 @@ final class ApiKeyAuthenticator extends AbstractAuthenticator
 
     public function authenticate(Request $request): SelfValidatingPassport
     {
-        $apiKey = $request->headers->get('X-API-Key');
+        $apiKey = (string) $request->headers->get('X-API-Key', '');
 
-        if ($apiKey === null) {
-            $this->logger->warning('API Key authentication attempted without key', [
-                'uri' => $request->getRequestUri(),
-                'method' => $request->getMethod(),
-                'ip' => $request->getClientIp(),
-            ]);
-            throw new CustomUserMessageAuthenticationException('No API Key provided');
-        }
-
-        if ($apiKey !== $this->apiKey) {
-            $this->logger->warning('Invalid API Key provided', [
-                'uri' => $request->getRequestUri(),
+        // Fail-closed: with API_KEY empty (e.g. "API_KEY=" in a .env) an empty header would match
+        if ($this->apiKey === '') {
+            $this->logger->error('API Key authentication attempted but API_KEY is not configured', [
+                'path' => $request->getPathInfo(),
                 'method' => $request->getMethod(),
                 'ip' => $request->getClientIp(),
             ]);
             throw new CustomUserMessageAuthenticationException('Invalid API Key');
         }
 
-        $platformId = $request->query->get('platformId') ?? $request->query->get('platformUid');
+        if ($apiKey === '') {
+            $this->logger->warning('API Key authentication attempted without key', [
+                'path' => $request->getPathInfo(),
+                'method' => $request->getMethod(),
+                'ip' => $request->getClientIp(),
+            ]);
+            throw new CustomUserMessageAuthenticationException('No API Key provided');
+        }
+
+        // Constant-time comparison: a plain !== leaks through timing how much of the key matches
+        if (!$this->isAcceptedKey($apiKey)) {
+            $this->logger->warning('Invalid API Key provided', [
+                'path' => $request->getPathInfo(),
+                'method' => $request->getMethod(),
+                'ip' => $request->getClientIp(),
+            ]);
+            throw new CustomUserMessageAuthenticationException('Invalid API Key');
+        }
 
         $this->logger->debug('API Key authentication successful', [
-            'platform_id' => $platformId,
-            'uri' => $request->getRequestUri(),
+            'path' => $request->getPathInfo(),
             'method' => $request->getMethod(),
         ]);
 
         return new SelfValidatingPassport(
             new UserBadge(
                 'api_key_user',
-                fn() => $this->userFactory::createFromApiKey($apiKey, $platformId)
+                fn() => $this->userFactory::createFromApiKey($apiKey)
             )
         );
+    }
+
+    private function isAcceptedKey(string $apiKey): bool
+    {
+        // Both comparisons always run: the time does not depend on which key matched
+        $matchesKey = hash_equals($this->apiKey, $apiKey);
+        $matchesAlternative = $this->alternativeApiKey !== null
+            && $this->alternativeApiKey !== ''
+            && hash_equals($this->alternativeApiKey, $apiKey);
+
+        return $matchesKey || $matchesAlternative;
     }
 
     public function onAuthenticationSuccess(
