@@ -6,9 +6,12 @@ namespace Iseazy\Security\Authorization\Infrastructure;
 
 use Iseazy\Security\Authorization\Domain\Exception\CapabilityProviderUnavailableException;
 use Iseazy\Security\Authorization\Domain\Model\Capabilities;
+use Iseazy\Security\Authorization\Domain\Service\CapabilityCacheInvalidator;
 use Iseazy\Security\Authorization\Domain\Service\CapabilityProvider;
 use Psr\Cache\CacheItemPoolInterface;
 use Psr\Cache\InvalidArgumentException;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 use Throwable;
 
 /**
@@ -33,8 +36,11 @@ use Throwable;
  * - Pattern: {keyPrefix}__{sha256 of the (platformId, userId) pair}
  * - Example: "capabilities__user__3f1c…" (64 hex characters)
  *
+ * Invalidation: it is also the CapabilityCacheInvalidator of the bundle; call invalidate()
+ * when the capabilities of a user change.
+ *
  * Security notes:
- * - A revoked capability stays granted until its entry expires (TTL): keep the TTL short
+ * - Without invalidation, a revoked capability stays granted until its entry expires (TTL)
  * - Whoever can write to the cache pool can grant capabilities: use a pool not shared with
  *   untrusted code, on a cache server not reachable from outside
  *
@@ -52,7 +58,7 @@ use Throwable;
  * @see CapabilityProvider Port interface
  * @see R-006 in TECHNICAL_ANALYSIS.md for PSR-6 key requirements
  */
-final readonly class CachedCapabilityProvider implements CapabilityProvider
+final readonly class CachedCapabilityProvider implements CapabilityProvider, CapabilityCacheInvalidator
 {
     private const int DEFAULT_TTL_SECONDS = 900; // 15 minutes
     private const string DEFAULT_KEY_PREFIX = 'capabilities__user';
@@ -77,7 +83,34 @@ final readonly class CachedCapabilityProvider implements CapabilityProvider
         private CacheItemPoolInterface $cache,
         private int $ttlSeconds = self::DEFAULT_TTL_SECONDS,
         private string $keyPrefix = self::DEFAULT_KEY_PREFIX,
+        private LoggerInterface $logger = new NullLogger(),
     ) {
+    }
+
+    /**
+     * Drops the cached capabilities of the user in the platform. A failure is logged as an error:
+     * the old capabilities (maybe a revoked one) stay cached until the TTL expires.
+     */
+    public function invalidate(string $userId, string $platformId): void
+    {
+        try {
+            $deleted = $this->cache->deleteItem($this->buildCacheKey($userId, $platformId));
+        } catch (Throwable $e) {
+            $this->logger->error('capability_cache_invalidation_failed', [
+                'user_id' => $userId,
+                'platform_id' => $platformId,
+                'exception' => $e->getMessage(),
+            ]);
+
+            return;
+        }
+
+        if (!$deleted) {
+            $this->logger->error('capability_cache_invalidation_failed', [
+                'user_id' => $userId,
+                'platform_id' => $platformId,
+            ]);
+        }
     }
 
     /**

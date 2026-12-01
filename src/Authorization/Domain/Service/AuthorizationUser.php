@@ -30,8 +30,8 @@ use Symfony\Component\Security\Core\User\UserInterface;
  * ```
  *
  * The user carries no platform for authorization: the platform of a check is always explicit
- * (the context of a `platform` attribute or a PlatformSubject), resolved by each microservice,
- * and never the platform of the token.
+ * (the context of a `platform` attribute or a PlatformSubject), resolved by each microservice.
+ * For business/hierarchy checks it must be the platform of the record (see PlatformSubject).
  */
 interface AuthorizationUser extends UserInterface
 {

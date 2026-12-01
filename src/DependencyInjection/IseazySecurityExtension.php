@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Iseazy\Security\DependencyInjection;
 
 use Iseazy\Security\Authorization\Application\CapabilityAuthorizer;
+use Iseazy\Security\Authorization\Domain\Service\CapabilityCacheInvalidator;
 use Iseazy\Security\Authorization\Domain\Service\CapabilityProvider;
 use Iseazy\Security\Authorization\Infrastructure\CachedCapabilityProvider;
 use Iseazy\Security\Authorization\Infrastructure\HttpCapabilityProvider;
+use Iseazy\Security\Authorization\Infrastructure\NullCapabilityCacheInvalidator;
 use Iseazy\Security\Authorization\UI\Voter\CapabilityVoter;
 use Iseazy\Security\DependencyInjection\Compiler\CapabilityProviderPass;
 use Iseazy\Security\Security\ApiKeyAuthenticator;
@@ -84,6 +86,10 @@ final class IseazySecurityExtension extends Extension
             $config['enabled'] && $config['http']['enabled']
         );
 
+        // Always available, so the application can invalidate whatever the configuration
+        $container->register(NullCapabilityCacheInvalidator::class, NullCapabilityCacheInvalidator::class);
+        $container->setAlias(CapabilityCacheInvalidator::class, NullCapabilityCacheInvalidator::class);
+
         if (!$config['enabled']) {
             return;
         }
@@ -101,7 +107,9 @@ final class IseazySecurityExtension extends Extension
                 ->setDecoratedService(CapabilityProvider::class)
                 ->setArgument('$inner', new Reference(self::CACHED_PROVIDER_ID . '.inner'))
                 ->setArgument('$cache', new Reference($config['cache']['pool']))
-                ->setArgument('$ttlSeconds', $config['cache']['ttl']);
+                ->setArgument('$ttlSeconds', $config['cache']['ttl'])
+                ->setArgument('$logger', new Reference('logger'));
+            $container->setAlias(CapabilityCacheInvalidator::class, self::CACHED_PROVIDER_ID);
         }
     }
 }

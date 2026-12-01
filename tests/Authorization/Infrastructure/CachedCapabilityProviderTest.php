@@ -15,6 +15,7 @@ use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Cache\CacheItemInterface;
 use Psr\Cache\CacheItemPoolInterface;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Cache\Adapter\ArrayAdapter;
 
 final class CachedCapabilityProviderTest extends TestCase
@@ -506,6 +507,67 @@ final class CachedCapabilityProviderTest extends TestCase
 
         // ASSERT
         $this->assertTrue($result->isEmpty());
+    }
+
+    #[Test]
+    public function testShouldRecalculateTheCapabilitiesAfterInvalidatingThem(): void
+    {
+        // ARRANGE — the capability is revoked after being cached
+        $this->innerProvider = $this->createMock(CapabilityProvider::class);
+        $this->innerProvider
+            ->expects($this->exactly(2))
+            ->method('capabilities')
+            ->willReturnOnConsecutiveCalls(
+                new Capabilities([new Capability('view_user', Scope::PLATFORM, [self::PLATFORM_ID])]),
+                Capabilities::empty(),
+            );
+        $provider = new CachedCapabilityProvider(inner: $this->innerProvider, cache: $this->cache);
+        $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+
+        // ACT
+        $provider->invalidate(self::USER_ID, self::PLATFORM_ID);
+        $result = $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+
+        // ASSERT
+        $this->assertTrue($result->isEmpty());
+    }
+
+    #[Test]
+    public function testShouldOnlyInvalidateThatUserInThatPlatform(): void
+    {
+        // ARRANGE
+        $this->innerProvider->method('capabilities')->willReturn(Capabilities::empty());
+        $provider = new CachedCapabilityProvider(inner: $this->innerProvider, cache: $this->cache);
+        $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+        $provider->capabilities(self::USER_ID, 'other-platform');
+
+        // ACT
+        $provider->invalidate(self::USER_ID, self::PLATFORM_ID);
+
+        // ASSERT
+        $invalidatedKey = self::cacheKey('capabilities__user', self::PLATFORM_ID, self::USER_ID);
+        $otherPlatformKey = self::cacheKey('capabilities__user', 'other-platform', self::USER_ID);
+        $this->assertFalse($this->cache->getItem($invalidatedKey)->isHit());
+        $this->assertTrue($this->cache->getItem($otherPlatformKey)->isHit());
+    }
+
+    #[Test]
+    public function testShouldLogAnErrorWhenTheInvalidationFails(): void
+    {
+        // ARRANGE — e.g. the cache server is down: the old capabilities may stay cached
+        $cachePool = $this->createStub(CacheItemPoolInterface::class);
+        $cachePool->method('deleteItem')->willReturn(false);
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())
+            ->method('error')
+            ->with(
+                'capability_cache_invalidation_failed',
+                ['user_id' => self::USER_ID, 'platform_id' => self::PLATFORM_ID]
+            );
+        $provider = new CachedCapabilityProvider(inner: $this->innerProvider, cache: $cachePool, logger: $logger);
+
+        // ACT
+        $provider->invalidate(self::USER_ID, self::PLATFORM_ID);
     }
 
     private static function cacheKey(string $prefix, string $platformId, string $userId): string

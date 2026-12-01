@@ -23,6 +23,11 @@ Major version: it changes the configuration, the `CapabilityProvider` port and t
   no longer declare the provider, the cache decorator or the alias in `services.yaml`.
 - `iseazy_security.authorization.cache` is applied to **any** `CapabilityProvider` (also the one of
   Platform), with the new option `cache.pool` (default `cache.app`).
+- `Authorization\Domain\Service\CapabilityCacheInvalidator::invalidate($userId, $platformId)`:
+  drops the cached capabilities of a user in a platform (implemented by `CachedCapabilityProvider`;
+  a no-op `NullCapabilityCacheInvalidator` when the cache is disabled). A failure is logged as
+  `capability_cache_invalidation_failed`. With it, the capability cache (store and invalidation)
+  lives only in the bundle; its backend is the `cache.app` of each microservice.
 - Boot-time checks (`CapabilityProviderPass`): with `authorization` enabled the container does not
   compile without a `CapabilityProvider`, with `http` and an application provider at once, or with
   a provider that does not implement the port. Before, a missing provider denied every check.
@@ -121,7 +126,8 @@ Major version: it changes the configuration, the `CapabilityProvider` port and t
    `authorization` section if the microservice makes no capability checks.
 2. Consumers: remove the `HttpCapabilityProvider`, `CachedCapabilityProvider` and
    `CapabilityProvider` definitions from `services.yaml`. Platform: keep the alias of its provider
-   (or use `#[AsAlias(CapabilityProvider::class)]`) and remove its own capability cache.
+   (or use `#[AsAlias(CapabilityProvider::class)]`), remove its own capability cache and call
+   `CapabilityCacheInvalidator::invalidate()` where it invalidated it.
 3. `config/packages/security.yaml`: keep a rule that requires an authenticated user for the API
    (`- { path: ^/api, roles: IS_AUTHENTICATED }` or `ROLE_USER`).
 4. User classes: remove `platformId()` from the classes that only had it for the bundle, and drop

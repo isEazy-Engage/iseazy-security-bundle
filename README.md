@@ -13,7 +13,7 @@ Reparto de responsabilidades:
 |---|---|
 | Este bundle | Autenticación, scopes, formato de las capabilities, cómo se decide un permiso, el voter, el contrato del provider y el cliente HTTP hacia Platform |
 | Platform | Qué roles tiene un usuario en una plataforma y qué capabilities dan (la fuente de verdad) |
-| Cada microservicio | Qué acción exige cada endpoint y **en qué plataforma** se comprueba (la resuelve él: cabecera, ruta, registro…). Nunca la plataforma del token |
+| Cada microservicio | Qué acción exige cada endpoint y **en qué plataforma** se comprueba (la resuelve él: cabecera, ruta, registro…). En `business`/`hierarchy`, siempre la plataforma del registro |
 
 ---
 
@@ -75,8 +75,21 @@ iseazy_security:
             timeout: 3             # segundos (1-30)
         cache:                     # se aplica a cualquier provider
             ttl: 900               # segundos; 0 la desactiva
-            pool: cache.app        # pool PSR-6; mejor uno propio, solo para servicios de confianza
+            pool: cache.app        # pool PSR-6 del microservicio
 ```
+
+**La caché la decide cada microservicio en un único sitio**, su `config/packages/cache.yaml`: el
+bundle usa `cache.app`, así que si el microservicio la pone en Redis (`app: cache.adapter.redis`),
+las capabilities también van a Redis. `cache.pool` solo hace falta para separarlas en un pool
+dedicado, que también se define en `cache.yaml`. Con varias instancias del microservicio, usa un
+backend compartido (Redis): con el de ficheros por defecto, cada instancia tiene su propia caché y
+una invalidación solo llega a una de ellas.
+
+**Invalidar.** Cuando cambian las capabilities de un usuario (se concede o revoca un rol o una
+capability), inyecta `CapabilityCacheInvalidator` y llama a
+`invalidate($userId, $platformId)`; si no, el cambio tarda hasta `ttl` segundos en aplicarse. El
+bundle lo registra siempre (con la caché desactivada no hace nada). Solo alcanza la caché del
+microservicio que lo llama.
 
 `bin/console config:dump-reference iseazy_security` muestra la referencia generada.
 
@@ -142,8 +155,14 @@ final class ApiKeyUser implements ApiKeyUserFactoryInterface
 ```
 
 El bundle no pide la plataforma al usuario: la plataforma de cada comprobación la pasa el
-microservicio. Si tu clase de usuario guarda el claim `platform_id` del JWT para otros usos, **no la
-uses para construir atributos `@platform:` ni un `PlatformSubject`**.
+microservicio, y el bundle nunca usa por su cuenta la del token. Qué plataforma pasar:
+
+- **Scope `platform`** (`@platform:{id}`): la que el microservicio considere (cabecera, ruta e
+  incluso la del JWT como fallback). No permite escalar privilegios: se decide con los roles que el
+  usuario tiene **en esa plataforma** y, si no tiene acceso, se deniega.
+- **Scope `business` / `hierarchy`** (`PlatformSubject`): **siempre la plataforma del registro** (del
+  negocio o del nodo), leída de base de datos. Nunca la de la petición ni la del token: un comodín
+  que el usuario tenga en la plataforma A le concedería un negocio de la plataforma B.
 
 ---
 
@@ -180,7 +199,8 @@ The port receives only the user and the platform. The contract your implementati
   come from the client: this is what prevents operating on a platform the user does not belong to.
 - Throw `CapabilityProviderUnavailableException` when the capabilities cannot be determined
   (fail-closed). Never return an empty set on errors.
-- Do not cache: the bundle applies `authorization.cache` to whichever provider is used.
+- Do not cache: the bundle applies `authorization.cache` to whichever provider is used. When the
+  capabilities of a user change, call `CapabilityCacheInvalidator::invalidate($userId, $platformId)`.
 
 ```php
 use Iseazy\Security\Authorization\Domain\Exception\CapabilityProviderUnavailableException;

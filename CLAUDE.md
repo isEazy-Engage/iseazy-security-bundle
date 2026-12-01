@@ -155,7 +155,8 @@ public function testDescriptiveName(): void
 **Auto-registered Services:**
 - `config/services.yaml` registers `CapabilityFilter`; `IseazySecurityExtension` registers `CapabilityAuthorizer` and `CapabilityVoter` (always)
 - `authorization.http` → the bundle registers `HttpCapabilityProvider`; otherwise the app aliases its own `CapabilityProvider` (Platform)
-- `authorization.cache` decorates whichever `CapabilityProvider` is used (`iseazy_security.cached_capability_provider`)
+- `authorization.cache` decorates whichever `CapabilityProvider` is used (`iseazy_security.cached_capability_provider`), on the microservice's `cache.app` by default
+- `CapabilityCacheInvalidator` (port, `Domain/Service`): `CachedCapabilityProvider`, or `NullCapabilityCacheInvalidator` without cache
 - `DependencyInjection/Compiler/CapabilityProviderPass`: with `authorization` enabled, exactly one provider or the container does not compile
 - Sections are enabled by writing them (`canBeEnabled()`); no `GlobalAuthorizationListener`: consumers need an `access_control` rule for the API
 

@@ -6,9 +6,11 @@ namespace Tests;
 
 use Iseazy\Security\Authorization\Application\CapabilityAuthorizer;
 use Iseazy\Security\Authorization\Domain\Service\AuthorizationUser;
+use Iseazy\Security\Authorization\Domain\Service\CapabilityCacheInvalidator;
 use Iseazy\Security\Authorization\Domain\Service\CapabilityProvider;
 use Iseazy\Security\Authorization\Infrastructure\CachedCapabilityProvider;
 use Iseazy\Security\Authorization\Infrastructure\HttpCapabilityProvider;
+use Iseazy\Security\Authorization\Infrastructure\NullCapabilityCacheInvalidator;
 use Iseazy\Security\Authorization\UI\Voter\CapabilityVoter;
 use Iseazy\Security\DependencyInjection\IseazySecurityExtension;
 use Iseazy\Security\IseazySecurityBundle;
@@ -124,6 +126,49 @@ final class IseazySecurityBundleTest extends TestCase
             'my_pool',
             (string) $container->getDefinition(IseazySecurityExtension::CACHED_PROVIDER_ID)->getArgument('$cache')
         );
+    }
+
+    #[Test]
+    public function testShouldInvalidateTheBundleCacheWhenItIsEnabled(): void
+    {
+        // ARRANGE
+        $container = $this->containerWith(config: ['authorization' => null]);
+        $container->register(CapabilityProvider::class, StubCapabilityProvider::class);
+
+        // ACT
+        $invalidator = $this->compiledInvalidator($container);
+
+        // ASSERT
+        $this->assertInstanceOf(CachedCapabilityProvider::class, $invalidator);
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    #[Test]
+    #[DataProvider('configurationsWithoutCacheProvider')]
+    public function testShouldRegisterANoOpInvalidatorWithoutTheBundleCache(array $config): void
+    {
+        // ARRANGE
+        $container = $this->containerWith(config: $config);
+        $container->register(CapabilityProvider::class, StubCapabilityProvider::class);
+
+        // ACT
+        $invalidator = $this->compiledInvalidator($container);
+
+        // ASSERT
+        $this->assertInstanceOf(NullCapabilityCacheInvalidator::class, $invalidator);
+    }
+
+    /**
+     * @return array<string, array{config: array<string, mixed>}>
+     */
+    public static function configurationsWithoutCacheProvider(): array
+    {
+        return [
+            'cache_disabled' => ['config' => ['authorization' => ['cache' => ['ttl' => 0]]]],
+            'authorization_disabled' => ['config' => []],
+        ];
     }
 
     #[Test]
@@ -282,6 +327,14 @@ final class IseazySecurityBundleTest extends TestCase
         $this->assertInstanceOf(CapabilityProvider::class, $provider);
 
         return $provider;
+    }
+
+    private function compiledInvalidator(ContainerBuilder $container): CapabilityCacheInvalidator
+    {
+        $container->getAlias(CapabilityCacheInvalidator::class)->setPublic(true);
+        $container->compile();
+
+        return $container->get(CapabilityCacheInvalidator::class);
     }
 
     private function innerOf(CachedCapabilityProvider $provider): CapabilityProvider
