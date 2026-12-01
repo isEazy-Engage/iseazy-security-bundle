@@ -78,7 +78,7 @@ Authorization/
    (`CapabilityAttribute::of()` builds attributes from request values safely)
 4. Voter calls `CapabilityAuthorizer::isGranted()` (Application), which calls
    `CapabilityProvider->capabilities($userId, $platformId)` (Port, no roles)
-5. The provider resolves the user's roles **in that platform** and returns empty without access
+5. The provider resolves the user's roles **in that platform** and returns `Capabilities::noAccess()` without access (`empty()` = access, no capabilities)
    (`HttpCapabilityProvider` → Platform API; Platform → its database)
 6. `Capability::matches()` decides; any error or no provider → deny (fail-closed)
 
@@ -196,7 +196,7 @@ See `README.md` sections "Scenario 1" and "Scenario 2" for detailed setup.
 
 **v4.0.0 (current):**
 - `CapabilityAuthorizer` (Application) and `PlatformSubject`; the voter decides on the explicit platform
-- `CapabilityProvider::capabilities(userId, platformId)` without roles; provider returns empty without access
+- `CapabilityProvider::capabilities(userId, platformId)` without roles; provider returns `noAccess()` without access (`hasPlatformAccess()`)
 - `voter_enabled` removed; fail-closed without provider (`InternalServiceUser` still granted)
 - JWT only accepts access tokens (`typ: Bearer`); API Key constant-time and never empty;
   `HttpCapabilityProvider` never follows redirects; no token-platform fallback; hashed cache keys

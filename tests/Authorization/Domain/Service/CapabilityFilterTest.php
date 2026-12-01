@@ -42,6 +42,34 @@ final class CapabilityFilterTest extends TestCase
     }
 
     #[Test]
+    public function testShouldKeepNoAccessWhenInputHasNoPlatformAccess(): void
+    {
+        // ACT
+        $result = $this->filter->filterRestrictive(Capabilities::noAccess());
+
+        // ASSERT
+        $this->assertTrue($result->isEmpty());
+        $this->assertFalse($result->hasPlatformAccess());
+    }
+
+    #[Test]
+    public function testShouldKeepPlatformAccessWhenFiltering(): void
+    {
+        // ARRANGE
+        $input = new Capabilities([
+            new Capability('view_user', Scope::GLOBAL, ['*']),
+            new Capability('view_user', Scope::BUSINESS, ['biz-a']),
+        ]);
+
+        // ACT
+        $result = $this->filter->filterRestrictive($input);
+
+        // ASSERT
+        $this->assertCount(1, $result);
+        $this->assertTrue($result->hasPlatformAccess());
+    }
+
+    #[Test]
     public function testShouldReturnSameCapabilityWhenInputHasOnlyOne(): void
     {
         // ARRANGE

@@ -407,6 +407,77 @@ final class CachedCapabilityProviderTest extends TestCase
     }
 
     #[Test]
+    public function testShouldNotConfuseNoAccessWithEmptyWhenReadingFromCache(): void
+    {
+        // ARRANGE
+        $this->innerProvider = $this->createMock(CapabilityProvider::class);
+        $this->innerProvider
+            ->expects($this->exactly(2))
+            ->method('capabilities')
+            ->willReturnCallback(
+                static fn(string $userId, string $platformId): Capabilities => $platformId === 'platform-without-access'
+                    ? Capabilities::noAccess()
+                    : Capabilities::empty()
+            );
+
+        $provider = new CachedCapabilityProvider(inner: $this->innerProvider, cache: $this->cache);
+        $provider->capabilities(self::USER_ID, 'platform-without-access');
+        $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+
+        // ACT - both from cache
+        $noAccess = $provider->capabilities(self::USER_ID, 'platform-without-access');
+        $empty = $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+
+        // ASSERT
+        $this->assertTrue($noAccess->isEmpty());
+        $this->assertFalse($noAccess->hasPlatformAccess());
+        $this->assertTrue($empty->isEmpty());
+        $this->assertTrue($empty->hasPlatformAccess());
+    }
+
+    /**
+     * @return iterable<string, array{mixed}>
+     */
+    public static function entriesWithoutTheCurrentFormatProvider(): iterable
+    {
+        yield 'former format (a list of capabilities)' => [
+            [['capability' => 'view_user', 'scope' => 'global', 'context' => ['*']]],
+        ];
+        yield 'former format (an empty list)' => [[]];
+        yield 'access is not a boolean' => [['hasPlatformAccess' => 'yes', 'capabilities' => []]];
+        yield 'capabilities are not a list' => [['hasPlatformAccess' => true, 'capabilities' => 'none']];
+    }
+
+    #[Test]
+    #[DataProvider('entriesWithoutTheCurrentFormatProvider')]
+    public function testShouldDiscardAnEntryWithoutTheCurrentFormatAndCallTheInnerProvider(mixed $entry): void
+    {
+        // ARRANGE
+        $cacheKey = self::cacheKey('capabilities__user', self::PLATFORM_ID, self::USER_ID);
+        $item = $this->cache->getItem($cacheKey);
+        $item->set($entry);
+        $this->cache->save($item);
+
+        $this->innerProvider = $this->createMock(CapabilityProvider::class);
+        $this->innerProvider
+            ->expects($this->once())
+            ->method('capabilities')
+            ->willReturn(Capabilities::noAccess());
+
+        $provider = new CachedCapabilityProvider(inner: $this->innerProvider, cache: $this->cache);
+
+        // ACT
+        $result = $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+
+        // ASSERT
+        $this->assertFalse($result->hasPlatformAccess());
+        $this->assertSame(
+            ['hasPlatformAccess' => false, 'capabilities' => []],
+            $this->cache->getItem($cacheKey)->get()
+        );
+    }
+
+    #[Test]
     public function testInvalidCacheDataFallsBackToInnerProvider(): void
     {
         // ARRANGE — cache returns a HIT but with non-array data (corrupted entry)

@@ -242,8 +242,11 @@ The port receives only the user and the platform. The contract your implementati
 - Calculate the capabilities with the roles **the user has in `$platformId`**, resolved by the
   implementation itself — never with the roles of the token (a user can have different roles in
   each platform).
-- **If the user has no access to `$platformId`, return `Capabilities::empty()`.** The platform may
-  come from the client: this is what prevents operating on a platform the user does not belong to.
+- **If the user has no access to `$platformId`, return `Capabilities::noAccess()`.** The platform
+  may come from the client: this is what prevents operating on a platform the user does not belong
+  to. `Capabilities::empty()` means something else: access to the platform but no capabilities (the
+  usual case of a plain user). Callers that need to know whether the user belongs to the platform
+  ask `hasPlatformAccess()`.
 - Throw `CapabilityProviderUnavailableException` when the capabilities cannot be determined
   (fail-closed). Never return an empty set on errors.
 - Do not cache: the bundle applies `authorization.cache` to whichever provider is used. When the
@@ -263,7 +266,7 @@ final class DatabaseCapabilityProvider implements CapabilityProvider
         try {
             $roles = $this->userPlatformRoles->rolesIn($userId, $platformId);
             if ($roles === null) {
-                return Capabilities::empty(); // no access to this platform
+                return Capabilities::noAccess(); // no access to this platform
             }
 
             return $this->calculator->calculate($userId, $platformId, $roles);
@@ -289,6 +292,22 @@ With `authorization.http`, the bundle registers `HttpCapabilityProvider`, which 
 `X-API-Key: {PLATFORM_SERVICE_API_KEY}`. It uses service credentials, not the user JWT, so it also
 works in background jobs, CLI commands and workers. It never follows redirects, retries once on a
 timeout or a 5xx, and any other error makes the check deny.
+
+The endpoint must answer `200` with this body:
+
+```json
+{
+    "hasAccess": true,
+    "capabilities": [
+        { "capability": "view_business", "scope": "business", "context": ["biz-a"] }
+    ]
+}
+```
+
+`hasAccess` (boolean, required) says whether the user has access to the platform: `false` returns
+`Capabilities::noAccess()` and the capabilities are ignored. Without a boolean `hasAccess` the
+response is malformed and the provider is unavailable (fail-closed), so Platform must serve the
+field before the consumers are deployed with this version.
 
 ### Usage
 

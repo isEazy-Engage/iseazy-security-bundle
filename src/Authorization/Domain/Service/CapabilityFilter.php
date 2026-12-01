@@ -65,7 +65,7 @@ final class CapabilityFilter implements CapabilityFilterInterface
     public function filterRestrictive(Capabilities $capabilities): Capabilities
     {
         if ($capabilities->isEmpty()) {
-            return Capabilities::empty();
+            return $capabilities;
         }
 
         $items = iterator_to_array($capabilities->getIterator(), false);
@@ -77,7 +77,7 @@ final class CapabilityFilter implements CapabilityFilterInterface
             }
         }
 
-        return new Capabilities($result);
+        return new Capabilities($result, $capabilities->hasPlatformAccess());
     }
 
     /**

@@ -142,11 +142,18 @@ final readonly class CachedCapabilityProvider implements CapabilityProvider, Cap
             if ($item->isHit()) {
                 $cachedData = $item->get();
 
-                if (is_array($cachedData)) {
-                    return Capabilities::fromArray($cachedData);
+                if (
+                    is_array($cachedData)
+                    && isset($cachedData['hasPlatformAccess'], $cachedData['capabilities'])
+                    && is_bool($cachedData['hasPlatformAccess'])
+                    && is_array($cachedData['capabilities'])
+                ) {
+                    return $cachedData['hasPlatformAccess']
+                        ? Capabilities::fromArray($cachedData['capabilities'])
+                        : Capabilities::noAccess();
                 }
 
-                // Invalid cache data: delete and fall through to MISS
+                // Invalid cache data (including the former format, a bare list): delete and fall through to MISS
                 $this->cache->deleteItem($cacheKey);
             }
         } catch (InvalidArgumentException | Throwable) {
@@ -180,7 +187,10 @@ final readonly class CachedCapabilityProvider implements CapabilityProvider, Cap
     {
         try {
             $item = $this->cache->getItem($cacheKey);
-            $item->set($capabilities->toArray());
+            $item->set([
+                'hasPlatformAccess' => $capabilities->hasPlatformAccess(),
+                'capabilities' => $capabilities->toArray(),
+            ]);
             $item->expiresAfter($this->ttlSeconds);
 
             $this->cache->save($item);

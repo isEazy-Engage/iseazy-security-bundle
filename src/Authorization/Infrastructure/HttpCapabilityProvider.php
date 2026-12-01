@@ -206,6 +206,10 @@ final readonly class HttpCapabilityProvider implements CapabilityProvider
     /**
      * Parses the JSON response and deserializes to Capabilities.
      *
+     * Expected body: {"hasAccess": bool, "capabilities": [...]}. Without a boolean
+     * hasAccess the response is malformed (fail-closed); hasAccess false returns
+     * Capabilities::noAccess() and ignores the capabilities.
+     *
      * @param string $content Raw JSON response content
      *
      * @return Capabilities Deserialized capabilities
@@ -217,12 +221,21 @@ final readonly class HttpCapabilityProvider implements CapabilityProvider
         try {
             $data = json_decode($content, true, 512, JSON_THROW_ON_ERROR);
 
-            if (!is_array($data) || !isset($data['capabilities']) || !is_array($data['capabilities'])) {
+            if (
+                !is_array($data)
+                || !isset($data['hasAccess'], $data['capabilities'])
+                || !is_bool($data['hasAccess'])
+                || !is_array($data['capabilities'])
+            ) {
                 $this->logger->error('http_capability_provider_malformed_response', [
                     'content_length' => strlen($content),
                 ]);
 
                 throw CapabilityProviderUnavailableException::unavailable();
+            }
+
+            if (!$data['hasAccess']) {
+                return Capabilities::noAccess();
             }
 
             return Capabilities::fromArray($data['capabilities']);

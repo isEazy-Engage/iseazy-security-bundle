@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Iseazy\Security\Authorization\Domain\Model;
 
 use Countable;
+use Iseazy\Security\Authorization\Domain\Exception\InvalidCapabilityException;
 use IteratorAggregate;
 use Traversable;
 
@@ -17,6 +18,10 @@ use Traversable;
  *
  * The collection is indexed internally by "action@scope" for efficient lookups
  * and automatic merging of capabilities with the same action and scope.
+ *
+ * It also tells whether the user has access to the platform at all: noAccess()
+ * (no access, never with capabilities) is not the same as empty() (access but no
+ * capabilities, the usual case of a plain user).
  *
  * Example:
  * ```php
@@ -38,6 +43,8 @@ final readonly class Capabilities implements IteratorAggregate, Countable
      */
     private array $items;
 
+    private bool $hasPlatformAccess;
+
     /**
      * Creates a new Capabilities collection.
      *
@@ -45,9 +52,16 @@ final readonly class Capabilities implements IteratorAggregate, Countable
      * automatically merged using Capability::merge() to combine their contexts.
      *
      * @param Capability[] $capabilities Array of capabilities to include
+     * @param bool $hasPlatformAccess Whether the user has access to the platform
+     *
+     * @throws InvalidCapabilityException If there are capabilities without platform access
      */
-    public function __construct(array $capabilities)
+    public function __construct(array $capabilities, bool $hasPlatformAccess = true)
     {
+        if (!$hasPlatformAccess && $capabilities !== []) {
+            throw new InvalidCapabilityException('capabilities_without_platform_access');
+        }
+
         $items = [];
         foreach ($capabilities as $capability) {
             $key = $this->makeKey($capability->action(), $capability->scope());
@@ -60,12 +74,14 @@ final readonly class Capabilities implements IteratorAggregate, Countable
         }
 
         $this->items = $items;
+        $this->hasPlatformAccess = $hasPlatformAccess;
     }
 
     /**
-     * Creates an empty Capabilities collection.
+     * Creates an empty Capabilities collection: the user has access to the platform
+     * but no capabilities in it.
      *
-     * @return self An empty collection
+     * @return self An empty collection with platform access
      */
     public static function empty(): self
     {
@@ -73,7 +89,25 @@ final readonly class Capabilities implements IteratorAggregate, Countable
     }
 
     /**
-     * Creates a Capabilities collection from an array representation.
+     * Creates the collection of a user without access to the platform.
+     *
+     * @return self An empty collection without platform access
+     */
+    public static function noAccess(): self
+    {
+        return new self([], false);
+    }
+
+    /**
+     * Whether the user has access to the platform. False only for noAccess().
+     */
+    public function hasPlatformAccess(): bool
+    {
+        return $this->hasPlatformAccess;
+    }
+
+    /**
+     * Creates a Capabilities collection (with platform access) from an array representation.
      *
      * This is the inverse of toArray() and is used for deserialization
      * (e.g., from HTTP responses or cache storage).
@@ -174,7 +208,8 @@ final readonly class Capabilities implements IteratorAggregate, Countable
      *
      * This method is immutable - it returns a new Capabilities instance.
      * If a capability with the same action and scope already exists, they
-     * are merged using Capability::merge().
+     * are merged using Capability::merge(). The platform access is kept, so
+     * adding to noAccess() throws.
      *
      * @param Capability $capability The capability to add
      *
@@ -191,7 +226,7 @@ final readonly class Capabilities implements IteratorAggregate, Countable
             $newItems[$key] = $capability;
         }
 
-        return new self(array_values($newItems));
+        return new self(array_values($newItems), $this->hasPlatformAccess);
     }
 
     /**
@@ -199,6 +234,7 @@ final readonly class Capabilities implements IteratorAggregate, Countable
      *
      * This method is immutable - it returns a new Capabilities instance.
      * Capabilities with the same action and scope are merged automatically.
+     * The platform access of this collection is kept.
      *
      * @param self $other The collection to merge with
      *
@@ -211,7 +247,7 @@ final readonly class Capabilities implements IteratorAggregate, Countable
             array_values($other->items)
         );
 
-        return new self($allCapabilities);
+        return new self($allCapabilities, $this->hasPlatformAccess);
     }
 
     /**
@@ -233,7 +269,7 @@ final readonly class Capabilities implements IteratorAggregate, Countable
             static fn(Capability $capability): bool => in_array($capability->action(), $actions, true)
         );
 
-        return new self(array_values($filtered));
+        return new self(array_values($filtered), $this->hasPlatformAccess);
     }
 
     /**

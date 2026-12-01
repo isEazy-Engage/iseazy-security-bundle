@@ -32,9 +32,10 @@ interface CapabilityProvider
      *
      * PLATFORM ACCESS CONTRACT:
      * If the user has no access to $platformId, implementations MUST return
-     * Capabilities::empty(). Callers may pass a platform that comes from the client
-     * (e.g. a request header), so this is what prevents operating on a platform the
-     * user does not belong to.
+     * Capabilities::noAccess(). Capabilities::empty() means the user has access but no
+     * capabilities. Callers may pass a platform that comes from the client (e.g. a
+     * request header), so this is what prevents operating on a platform the user does
+     * not belong to: check hasPlatformAccess().
      *
      * FAIL-CLOSED CONTRACT:
      * Implementations MUST throw CapabilityProviderUnavailableException if they cannot
