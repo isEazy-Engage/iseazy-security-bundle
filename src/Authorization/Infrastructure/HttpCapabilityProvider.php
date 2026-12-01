@@ -46,7 +46,6 @@ use Throwable;
  *     $httpClient: '@http_client'
  *     $logger: '@logger'
  *     $timeoutSeconds: 3
- *     $failClosed: true
  * ```
  *
  * @see CapabilityProvider Port interface
@@ -64,7 +63,6 @@ final readonly class HttpCapabilityProvider implements CapabilityProvider
      * @param HttpClientInterface $httpClient Symfony HTTP client for making requests
      * @param LoggerInterface $logger Logger for error tracking (defaults to NullLogger)
      * @param int $timeoutSeconds Request timeout in seconds (default: 3)
-     * @param bool $failClosed Whether to fail closed on errors (default: true)
      */
     public function __construct(
         private string $platformUrl,
@@ -72,7 +70,6 @@ final readonly class HttpCapabilityProvider implements CapabilityProvider
         private HttpClientInterface $httpClient,
         private LoggerInterface $logger = new NullLogger(),
         private int $timeoutSeconds = self::DEFAULT_TIMEOUT_SECONDS,
-        private bool $failClosed = true,
         private int $retryBackoffMs = self::RETRY_BACKOFF_MS,
     ) {
     }
@@ -99,18 +96,6 @@ final readonly class HttpCapabilityProvider implements CapabilityProvider
      * @throws CapabilityProviderUnavailableException On any error (fail-closed)
      */
     public function capabilities(string $userId, string $platformId): Capabilities
-    {
-        try {
-            return $this->fetchCapabilities($userId, $platformId);
-        } catch (CapabilityProviderUnavailableException $e) {
-            if (!$this->failClosed) {
-                return Capabilities::empty();
-            }
-            throw $e;
-        }
-    }
-
-    private function fetchCapabilities(string $userId, string $platformId): Capabilities
     {
         $url = sprintf(
             '%s/internal/api/v1/users/%s/capabilities?platformUid=%s',

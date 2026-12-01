@@ -443,52 +443,6 @@ final class HttpCapabilityProviderTest extends TestCase
     }
 
     #[Test]
-    public function testReturnsEmptyCapabilitiesInFailOpenModeWhenProviderUnavailable(): void
-    {
-        // ARRANGE
-        $httpClient = new MockHttpClient(new MockResponse('', ['http_code' => 503]));
-
-        $provider = new HttpCapabilityProvider(
-            platformUrl: self::PLATFORM_URL,
-            serviceApiKey: self::SERVICE_API_KEY,
-            httpClient: $httpClient,
-            logger: $this->logger,
-            failClosed: false,
-            retryBackoffMs: 0,
-        );
-
-        // ACT
-        $capabilities = $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
-
-        // ASSERT
-        $this->assertInstanceOf(Capabilities::class, $capabilities);
-        $this->assertTrue($capabilities->isEmpty());
-    }
-
-    #[Test]
-    public function testReturnsEmptyCapabilitiesInFailOpenModeWhenTimeoutOccurs(): void
-    {
-        // ARRANGE
-        $httpClient = $this->createMock(HttpClientInterface::class);
-        $httpClient->method('request')->willThrowException(new TimeoutException('Timeout'));
-
-        $provider = new HttpCapabilityProvider(
-            platformUrl: self::PLATFORM_URL,
-            serviceApiKey: self::SERVICE_API_KEY,
-            httpClient: $httpClient,
-            logger: $this->logger,
-            failClosed: false,
-            retryBackoffMs: 0,
-        );
-
-        // ACT
-        $capabilities = $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
-
-        // ASSERT
-        $this->assertTrue($capabilities->isEmpty());
-    }
-
-    #[Test]
     public function testSucceedsOnSecondAttemptAfterTimeout(): void
     {
         // ARRANGE

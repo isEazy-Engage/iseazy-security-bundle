@@ -312,11 +312,6 @@ class JwtAuthenticatorTest extends TestCase
                 return 'a1b2c3d4-0000-0000-0000-000000000000';
             }
 
-            public function platformId(): string
-            {
-                return '3b594402-bda5-4f77-96d4-75f1a964bcbe';
-            }
-
             public function getRoles(): array
             {
                 return self::$user->getRoles();

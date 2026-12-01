@@ -9,20 +9,21 @@ use Iseazy\Security\Authorization\Domain\Service\CapabilityProvider;
 use Iseazy\Security\Authorization\Infrastructure\CachedCapabilityProvider;
 use Iseazy\Security\Authorization\Infrastructure\HttpCapabilityProvider;
 use Iseazy\Security\Authorization\UI\Voter\CapabilityVoter;
-use Iseazy\Security\Listener\GlobalAuthorizationListener;
+use Iseazy\Security\DependencyInjection\Compiler\CapabilityProviderPass;
 use Iseazy\Security\Security\ApiKeyAuthenticator;
-use Iseazy\Security\Security\ApiKeyUserFactoryInterface;
 use Iseazy\Security\Security\JwtAuthenticator;
-use Iseazy\Security\Security\JwtUserFactoryInterface;
 use Symfony\Component\Config\FileLocator;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
-use Symfony\Component\DependencyInjection\Loader\YamlFileLoader;
 use Symfony\Component\DependencyInjection\ContainerInterface;
-use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\DependencyInjection\Extension\Extension;
+use Symfony\Component\DependencyInjection\Loader\YamlFileLoader;
+use Symfony\Component\DependencyInjection\Reference;
 
 final class IseazySecurityExtension extends Extension
 {
+    /** Decorator that caches the capabilities of whichever CapabilityProvider the application uses. */
+    public const CACHED_PROVIDER_ID = 'iseazy_security.cached_capability_provider';
+
     public function getAlias(): string
     {
         return 'iseazy_security';
@@ -33,13 +34,38 @@ final class IseazySecurityExtension extends Extension
         $loader = new YamlFileLoader($container, new FileLocator(__DIR__ . '/../../config'));
         $loader->load('services.yaml');
 
-        $configuration = new Configuration();
-        $config = $this->processConfiguration($configuration, $configs);
+        $config = $this->processConfiguration(new Configuration(), $configs);
 
-        $loader->load('authorization.yaml');
+        $this->registerAuthorization($config['authorization'], $container);
 
-        $authorizationEnabled = $config['authorization']['enabled'];
+        if ($config['jwt']['enabled']) {
+            $container->autowire(JwtAuthenticator::class)
+                ->setArgument('$idamUri', '%env(IDAM_URI)%')
+                ->setArgument('$expectedIssuerUri', '%env(IDAM_EXPECTED_ISSUER_URI)%')
+                ->setArgument('$userFactory', $config['jwt']['user_class'])
+                ->setArgument('$audience', '%env(IDAM_AUDIENCE)%')
+                ->addTag('security.authenticator')
+                ->addTag('monolog.logger', ['channel' => 'security']);
+        }
 
+        if ($config['api_key']['enabled']) {
+            $container->autowire(ApiKeyAuthenticator::class)
+                ->setArgument('$apiKey', '%env(API_KEY)%')
+                ->setArgument('$userFactory', $config['api_key']['user_class'])
+                ->addTag('security.authenticator')
+                ->addTag('monolog.logger', ['channel' => 'security']);
+        }
+    }
+
+    /**
+     * The voter and the authorizer are always registered: without authorization (or without a
+     * provider) every capability check is denied. Which CapabilityProvider is used, and that there
+     * is exactly one, is decided by CapabilityProviderPass once the application services are known.
+     *
+     * @param array<string, mixed> $config
+     */
+    private function registerAuthorization(array $config, ContainerBuilder $container): void
+    {
         $container->autowire(CapabilityAuthorizer::class)
             ->setArgument(
                 '$capabilityProvider',
@@ -52,71 +78,30 @@ final class IseazySecurityExtension extends Extension
             ->setArgument('$logger', new Reference('logger'))
             ->addTag('security.voter');
 
-        if ($authorizationEnabled) {
-            $container->setParameter(
-                'iseazy_security.authorization.http.timeout',
-                $config['authorization']['http']['timeout']
-            );
-            $container->setParameter(
-                'iseazy_security.authorization.http.fail_mode',
-                $config['authorization']['http']['fail_mode']
-            );
-            $container->setParameter(
-                'iseazy_security.authorization.cache.ttl',
-                $config['authorization']['cache']['ttl']
-            );
+        $container->setParameter(CapabilityProviderPass::ENABLED_PARAMETER, $config['enabled']);
+        $container->setParameter(
+            CapabilityProviderPass::HTTP_PARAMETER,
+            $config['enabled'] && $config['http']['enabled']
+        );
 
-            $platformUrl = $config['authorization']['platform_url'];
-            $serviceApiKey = $config['authorization']['service_api_key'];
-
-            if ($platformUrl !== null && $serviceApiKey !== null) {
-                $container->autowire(HttpCapabilityProvider::class)
-                    ->setArgument('$platformUrl', $platformUrl)
-                    ->setArgument('$serviceApiKey', $serviceApiKey)
-                    ->setArgument('$timeoutSeconds', $config['authorization']['http']['timeout'])
-                    ->setArgument('$failClosed', $config['authorization']['http']['fail_mode'] === 'closed');
-
-                $ttl = $config['authorization']['cache']['ttl'];
-                if ($ttl > 0) {
-                    $container->autowire(CachedCapabilityProvider::class)
-                        ->setArgument('$inner', new Reference(HttpCapabilityProvider::class))
-                        ->setArgument('$cache', new Reference('cache.app'))
-                        ->setArgument('$ttlSeconds', $ttl);
-                    $container->setAlias(CapabilityProvider::class, CachedCapabilityProvider::class);
-                } else {
-                    $container->setAlias(CapabilityProvider::class, HttpCapabilityProvider::class);
-                }
-            }
+        if (!$config['enabled']) {
+            return;
         }
 
-        if ($config['jwt']['enabled'] || $config['api_key']['enabled']) {
-            $container->autowire(GlobalAuthorizationListener::class)
-                ->setArgument('$firewallName', $config['firewall'])
-                ->addTag('kernel.event_listener', ['event' => 'kernel.request', 'priority' => -100]);
+        if ($config['http']['enabled']) {
+            $container->autowire(HttpCapabilityProvider::class)
+                ->setArgument('$platformUrl', $config['http']['platform_url'])
+                ->setArgument('$serviceApiKey', $config['http']['service_api_key'])
+                ->setArgument('$timeoutSeconds', $config['http']['timeout'])
+                ->setArgument('$logger', new Reference('logger'));
         }
 
-        if ($config['jwt']['enabled']) {
-            $container->registerForAutoconfiguration(JwtUserFactoryInterface::class)
-                ->addTag('iseazy.security.jwt_factory');
-
-            $container->autowire(JwtAuthenticator::class)
-                ->setArgument('$idamUri', '%env(IDAM_URI)%')
-                ->setArgument('$expectedIssuerUri', '%env(IDAM_EXPECTED_ISSUER_URI)%')
-                ->setArgument('$userFactory', $config['jwt']['user_class'])
-                ->setArgument('$audience', '%env(IDAM_AUDIENCE)%')
-                ->addTag('security.authenticator')
-                ->addTag('monolog.logger', ['channel' => 'security']);
-        }
-
-        if ($config['api_key']['enabled']) {
-            $container->registerForAutoconfiguration(ApiKeyUserFactoryInterface::class)
-                ->addTag('iseazy.security.apikey_factory');
-
-            $container->autowire(ApiKeyAuthenticator::class)
-                ->setArgument('$apiKey', '%env(API_KEY)%')
-                ->setArgument('$userFactory', $config['api_key']['user_class'])
-                ->addTag('security.authenticator')
-                ->addTag('monolog.logger', ['channel' => 'security']);
+        if ($config['cache']['ttl'] > 0) {
+            $container->register(self::CACHED_PROVIDER_ID, CachedCapabilityProvider::class)
+                ->setDecoratedService(CapabilityProvider::class)
+                ->setArgument('$inner', new Reference(self::CACHED_PROVIDER_ID . '.inner'))
+                ->setArgument('$cache', new Reference($config['cache']['pool']))
+                ->setArgument('$ttlSeconds', $config['cache']['ttl']);
         }
     }
 }

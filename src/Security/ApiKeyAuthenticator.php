@@ -70,10 +70,7 @@ final class ApiKeyAuthenticator extends AbstractAuthenticator
             throw new CustomUserMessageAuthenticationException('Invalid API Key');
         }
 
-        $platformId = $request->query->get('platformId') ?? $request->query->get('platformUid');
-
         $this->logger->debug('API Key authentication successful', [
-            'platform_id' => $platformId,
             'uri' => $request->getRequestUri(),
             'method' => $request->getMethod(),
         ]);
@@ -81,7 +78,7 @@ final class ApiKeyAuthenticator extends AbstractAuthenticator
         return new SelfValidatingPassport(
             new UserBadge(
                 'api_key_user',
-                fn() => $this->userFactory::createFromApiKey($apiKey, $platformId)
+                fn() => $this->userFactory::createFromApiKey($apiKey)
             )
         );
     }

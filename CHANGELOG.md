@@ -9,17 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Capability decisions are taken on the **explicit platform** of each check (the one the
 microservice resolves from the request), with the user's roles **in that platform**, never the
-roles or the platform of the token. Major version: it removes a configuration option and changes
-the `CapabilityProvider` port.
+roles or the platform of the token. The bundle configuration is simplified: the only difference
+between microservices is where the capabilities come from (Platform's own provider, or HTTP).
+Major version: it changes the configuration, the `CapabilityProvider` port and the user interfaces.
 
 ### Added
 - `Authorization\UI\Voter\CapabilityAttribute::of($action, $scope, ...$contextIds)`: builds a voter
   attribute and rejects any context that is not a single id. Use it whenever a context comes from
   the request: the voter grants when ANY context matches, so a raw `victim,mine` value concatenated
   into the attribute would be granted by `mine`.
-- Option `iseazy_security.firewall` (default `api`): the firewall protected by
-  `GlobalAuthorizationListener`. Before it was hardcoded to `api`, and a firewall with another name
-  was silently not protected.
+- `iseazy_security.authorization.http`: the bundle registers `HttpCapabilityProvider` itself
+  (URL and key default to `%env(PLATFORM_URL)%` and `%env(PLATFORM_SERVICE_API_KEY)%`). Consumers
+  no longer declare the provider, the cache decorator or the alias in `services.yaml`.
+- `iseazy_security.authorization.cache` is applied to **any** `CapabilityProvider` (also the one of
+  Platform), with the new option `cache.pool` (default `cache.app`).
+- Boot-time checks (`CapabilityProviderPass`): with `authorization` enabled the container does not
+  compile without a `CapabilityProvider`, with `http` and an application provider at once, or with
+  a provider that does not implement the port. Before, a missing provider denied every check.
 - `Authorization\Application\CapabilityAuthorizer`: application service with the generic decision
   `isGranted(userId, platformId, action, scope, contextIds)`. Fail-closed, never throws. Registered
   by the bundle and autowirable by type, for consumers that need the decision outside the voter.
@@ -29,6 +35,9 @@ the `CapabilityProvider` port.
   that record): wildcard capabilities of that platform match any context.
 
 ### Changed
+- **BREAKING (configuration):** every section is enabled by writing it (`jwt: { user_class: ... }`,
+  `authorization: ~`); `enabled: true` is still accepted. `jwt.user_class` and
+  `api_key.user_class` are required when their section is enabled.
 - `CapabilityVoter` delegates the decision to `CapabilityAuthorizer` and uses the explicit platform:
   with `platform` scope, each context of the attribute is its own platform
   (`capability:x@platform:B` is decided in B, whatever the platform of the JWT); with `global`,
@@ -46,6 +55,22 @@ the `CapabilityProvider` port.
 - With `platform` scope and several contexts, the voter asks the provider once per platform.
 
 ### Removed
+- **BREAKING:** `GlobalAuthorizationListener`. Authentication of the API routes is the job of the
+  `access_control` rule of the firewall (`{ path: ^/api, roles: IS_AUTHENTICATED }`), which every
+  microservice must have. The listener was only reached without that rule, answered 403 instead of
+  401, overrode `PUBLIC_ACCESS` exceptions, required a user on routes outside every firewall and
+  validated `platformId`/`platformUid` query parameters (resolving the platform is not the job of
+  the bundle).
+- **BREAKING:** `AuthorizationUser::platformId()` and `ApiKeyUserFactoryInterface::platformId()`;
+  `ApiKeyUserFactoryInterface::createFromApiKey(string $apiKey)` no longer receives a platform, and
+  `ApiKeyAuthenticator` no longer reads `platformId`/`platformUid` from the query. The bundle never
+  uses the platform of the user: each check receives an explicit platform.
+- **BREAKING:** configuration options `authorization.platform_url` and
+  `authorization.service_api_key` (now `authorization.http.platform_url` / `.service_api_key`) and
+  `authorization.http.fail_mode`, with the `$failClosed` argument of `HttpCapabilityProvider`.
+  `fail_mode: open` was documented as "allow" but returned no capabilities (deny): errors always
+  deny.
+- `config/authorization.yaml` (it registered nothing).
 - **BREAKING:** the fallback to the platform of the token. A `global`, `business` or `hierarchy`
   check (or `platform` with a `*` context) without a `PlatformSubject` is **denied** and logged as
   `capability_voter_no_platform`. With the platform of the token, a wildcard capability the user
@@ -77,17 +102,33 @@ the `CapabilityProvider` port.
 - Requires Symfony `^7.4.24` for `security-http`, `security-core`, `http-kernel` and `http-client`
   (CVE-2026-134790, CVE-2026-133753, CVE-2026-133743, CVE-2026-133750, CVE-2026-133757,
   CVE-2026-133758, CVE-2026-134792).
-- Without a `CapabilityProvider`, `capability:` attributes are **denied** (before: granted).
+- Without `authorization`, `capability:` attributes are **denied** (before: granted).
   `InternalServiceUser` is still granted.
 - The `CapabilityProvider` contract requires the roles of the user in the requested platform and
   an empty set when the user has no access to it: the platform may come from the client.
 
 ### Upgrade from 3.x
-1. Remove `voter_enabled` from `config/packages/iseazy_security.yaml`. If your API firewall is not
-   called `api`, set `firewall`.
-2. Own `CapabilityProvider` implementations: drop the `$roles` parameter, resolve the user's roles
+1. `config/packages/iseazy_security.yaml`:
+   ```yaml
+   iseazy_security:
+       jwt:     { user_class: App\Security\User }
+       api_key: { user_class: App\Security\ApiKeyUser }
+       authorization:
+           http: ~   # consumers; Platform: `authorization: ~`
+   ```
+   Remove `voter_enabled`, `fail_mode` and the top-level `platform_url` / `service_api_key` (now
+   under `http`, by default from `PLATFORM_URL` / `PLATFORM_SERVICE_API_KEY`). Remove the
+   `authorization` section if the microservice makes no capability checks.
+2. Consumers: remove the `HttpCapabilityProvider`, `CachedCapabilityProvider` and
+   `CapabilityProvider` definitions from `services.yaml`. Platform: keep the alias of its provider
+   (or use `#[AsAlias(CapabilityProvider::class)]`) and remove its own capability cache.
+3. `config/packages/security.yaml`: keep a rule that requires an authenticated user for the API
+   (`- { path: ^/api, roles: IS_AUTHENTICATED }` or `ROLE_USER`).
+4. User classes: remove `platformId()` from the classes that only had it for the bundle, and drop
+   the `$platformId` parameter of `createFromApiKey()`.
+5. Own `CapabilityProvider` implementations: drop the `$roles` parameter, resolve the user's roles
    in `$platformId` and return `Capabilities::empty()` when the user has no access to it.
-3. `capability:x@platform:{id}` attributes: pass the platform of the request or of the record,
+6. `capability:x@platform:{id}` attributes: pass the platform of the request or of the record,
    never the platform of the token. For the other scopes pass a `PlatformSubject` with the platform
    the business or hierarchy belongs to: without it the check is now denied. Build attributes that
    contain request values with `CapabilityAttribute::of()`.

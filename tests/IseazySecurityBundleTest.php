@@ -7,18 +7,25 @@ namespace Tests;
 use Iseazy\Security\Authorization\Application\CapabilityAuthorizer;
 use Iseazy\Security\Authorization\Domain\Service\AuthorizationUser;
 use Iseazy\Security\Authorization\Domain\Service\CapabilityProvider;
+use Iseazy\Security\Authorization\Infrastructure\CachedCapabilityProvider;
+use Iseazy\Security\Authorization\Infrastructure\HttpCapabilityProvider;
 use Iseazy\Security\Authorization\UI\Voter\CapabilityVoter;
 use Iseazy\Security\DependencyInjection\IseazySecurityExtension;
 use Iseazy\Security\IseazySecurityBundle;
-use Iseazy\Security\Listener\GlobalAuthorizationListener;
+use Iseazy\Security\Security\ApiKeyAuthenticator;
+use Iseazy\Security\Security\JwtAuthenticator;
+use LogicException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
-use Symfony\Component\DependencyInjection\Reference;
+use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
 use Symfony\Component\Security\Core\Authorization\Voter\VoterInterface;
+use Symfony\Contracts\HttpClient\HttpClientInterface;
 use Tests\Fixtures\StubCapabilityProvider;
 
 final class IseazySecurityBundleTest extends TestCase
@@ -32,91 +39,254 @@ final class IseazySecurityBundleTest extends TestCase
     }
 
     #[Test]
-    public function testShouldRegisterTheCapabilityAuthorizerAndWireItIntoTheVoter(): void
+    public function testShouldDenyCapabilityChecksWhenAuthorizationIsNotConfigured(): void
     {
-        // ARRANGE — consumer without CapabilityProvider (e.g. content, supervisor)
-        $container = $this->containerWith(config: ['authorization' => ['enabled' => true]]);
-
-        // ASSERT — wiring before compilation
-        $this->assertTrue($container->hasDefinition(CapabilityAuthorizer::class));
-        $this->assertArrayHasKey(CapabilityVoter::class, $container->findTaggedServiceIds('security.voter'));
-        $authorizerArgument = $container->getDefinition(CapabilityVoter::class)->getArgument('$authorizer');
-        $this->assertInstanceOf(Reference::class, $authorizerArgument);
-        $this->assertSame(CapabilityAuthorizer::class, (string) $authorizerArgument);
-
-        // ACT — compiled container: no provider → deny (fail-closed)
+        // ARRANGE — e.g. a microservice that only authenticates
+        $container = $this->containerWith(config: []);
         $container->getDefinition(CapabilityVoter::class)->setPublic(true);
-        $container->getDefinition(CapabilityAuthorizer::class)->setPublic(true);
         $container->compile();
 
-        $voter = $container->get(CapabilityVoter::class);
-        $result = $voter->vote(
+        // ACT
+        $result = $container->get(CapabilityVoter::class)->vote(
             $this->tokenOf($this->createStub(AuthorizationUser::class)),
             null,
             ['capability:view_user@platform:plat-1']
         );
 
         // ASSERT
-        $this->assertInstanceOf(CapabilityAuthorizer::class, $container->get(CapabilityAuthorizer::class));
         $this->assertSame(VoterInterface::ACCESS_DENIED, $result);
     }
 
     #[Test]
-    public function testShouldInjectTheConsumerProviderIntoTheAuthorizer(): void
+    public function testShouldUseTheHttpProviderWithCacheWhenHttpIsEnabled(): void
     {
-        // ARRANGE — producer registering its own CapabilityProvider (e.g. platform)
-        $container = $this->containerWith(config: ['authorization' => ['enabled' => true]]);
+        // ARRANGE
+        $container = $this->containerWith(config: ['authorization' => ['http' => null]]);
+
+        // ACT
+        $provider = $this->compiledProvider($container);
+
+        // ASSERT
+        $this->assertInstanceOf(CachedCapabilityProvider::class, $provider);
+        $this->assertInstanceOf(HttpCapabilityProvider::class, $this->innerOf($provider));
+    }
+
+    #[Test]
+    public function testShouldReadThePlatformUrlAndKeyFromTheEnvironmentByDefault(): void
+    {
+        // ACT
+        $container = $this->containerWith(config: ['authorization' => ['http' => null]]);
+
+        // ASSERT
+        $definition = $container->getDefinition(HttpCapabilityProvider::class);
+        $this->assertSame('%env(PLATFORM_URL)%', $definition->getArgument('$platformUrl'));
+        $this->assertSame('%env(PLATFORM_SERVICE_API_KEY)%', $definition->getArgument('$serviceApiKey'));
+        $this->assertSame(3, $definition->getArgument('$timeoutSeconds'));
+    }
+
+    #[Test]
+    public function testShouldNotCacheWhenTheTtlIsZero(): void
+    {
+        // ARRANGE
+        $container = $this->containerWith(config: ['authorization' => ['http' => null, 'cache' => ['ttl' => 0]]]);
+
+        // ACT
+        $provider = $this->compiledProvider($container);
+
+        // ASSERT
+        $this->assertInstanceOf(HttpCapabilityProvider::class, $provider);
+    }
+
+    #[Test]
+    public function testShouldUseAndCacheTheProviderOfTheApplication(): void
+    {
+        // ARRANGE — producer with its own CapabilityProvider (e.g. Platform)
+        $container = $this->containerWith(config: ['authorization' => null]);
         $container->register(CapabilityProvider::class, StubCapabilityProvider::class);
-        $container->getDefinition(CapabilityAuthorizer::class)->setPublic(true);
+
+        // ACT
+        $provider = $this->compiledProvider($container);
+
+        // ASSERT
+        $this->assertInstanceOf(CachedCapabilityProvider::class, $provider);
+        $this->assertInstanceOf(StubCapabilityProvider::class, $this->innerOf($provider));
+    }
+
+    #[Test]
+    public function testShouldUseTheConfiguredCachePool(): void
+    {
+        // ARRANGE
+        $container = $this->containerWith(config: ['authorization' => ['cache' => ['pool' => 'my_pool']]]);
+        $container->register(CapabilityProvider::class, StubCapabilityProvider::class);
+
+        // ASSERT
+        $this->assertSame(
+            'my_pool',
+            (string) $container->getDefinition(IseazySecurityExtension::CACHED_PROVIDER_ID)->getArgument('$cache')
+        );
+    }
+
+    #[Test]
+    public function testShouldFailAtBootWithoutCapabilityProvider(): void
+    {
+        // ARRANGE
+        $container = $this->containerWith(config: ['authorization' => null]);
+
+        // ASSERT
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('there is no');
 
         // ACT
         $container->compile();
-
-        // ASSERT
-        $authorizerProvider = (new \ReflectionProperty(CapabilityAuthorizer::class, 'capabilityProvider'))
-            ->getValue($container->get(CapabilityAuthorizer::class));
-        $this->assertInstanceOf(StubCapabilityProvider::class, $authorizerProvider);
     }
 
     #[Test]
-    public function testShouldRejectTheRemovedVoterEnabledOption(): void
+    public function testShouldFailAtBootWithHttpAndAnApplicationProvider(): void
+    {
+        // ARRANGE
+        $container = $this->containerWith(config: ['authorization' => ['http' => null]]);
+        $container->register(CapabilityProvider::class, StubCapabilityProvider::class);
+
+        // ASSERT
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Use only one of them');
+
+        // ACT
+        $container->compile();
+    }
+
+    #[Test]
+    public function testShouldFailAtBootWhenTheApplicationProviderDoesNotImplementTheInterface(): void
+    {
+        // ARRANGE
+        $container = $this->containerWith(config: ['authorization' => null]);
+        $container->register(CapabilityProvider::class, \stdClass::class);
+
+        // ASSERT
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('does not implement it');
+
+        // ACT
+        $container->compile();
+    }
+
+    #[Test]
+    public function testShouldEnableTheAuthenticatorsByWritingTheirSection(): void
+    {
+        // ACT
+        $container = $this->containerWith(config: [
+            'jwt' => ['user_class' => 'App\Security\User'],
+            'api_key' => ['user_class' => 'App\Security\ApiKeyUser'],
+        ]);
+
+        // ASSERT
+        $this->assertTrue($container->hasDefinition(JwtAuthenticator::class));
+        $this->assertTrue($container->hasDefinition(ApiKeyAuthenticator::class));
+    }
+
+    #[Test]
+    public function testShouldNotRegisterTheAuthenticatorsWithoutTheirSection(): void
+    {
+        // ACT
+        $container = $this->containerWith(config: []);
+
+        // ASSERT
+        $this->assertFalse($container->hasDefinition(JwtAuthenticator::class));
+        $this->assertFalse($container->hasDefinition(ApiKeyAuthenticator::class));
+    }
+
+    #[Test]
+    #[DataProvider('authenticatorSectionProvider')]
+    public function testShouldRequireTheUserClassOfAnEnabledAuthenticator(string $section): void
     {
         // ASSERT
         $this->expectException(InvalidConfigurationException::class);
-        $this->expectExceptionMessage('voter_enabled');
+        $this->expectExceptionMessage($section . '.user_class is required');
 
         // ACT
-        $this->containerWith(config: ['authorization' => ['enabled' => true, 'voter_enabled' => false]]);
-    }
-
-    #[Test]
-    public function testShouldPassTheConfiguredFirewallToTheGlobalListener(): void
-    {
-        // ACT
-        $default = $this->containerWith(config: ['api_key' => ['enabled' => true]]);
-        $custom = $this->containerWith(config: ['firewall' => 'main_api', 'api_key' => ['enabled' => true]]);
-
-        // ASSERT
-        $this->assertSame(
-            'api',
-            $default->getDefinition(GlobalAuthorizationListener::class)->getArgument('$firewallName')
-        );
-        $this->assertSame(
-            'main_api',
-            $custom->getDefinition(GlobalAuthorizationListener::class)->getArgument('$firewallName')
-        );
+        $this->containerWith(config: [$section => null]);
     }
 
     /**
+     * @return array<string, array{section: string}>
+     */
+    public static function authenticatorSectionProvider(): array
+    {
+        return ['jwt' => ['section' => 'jwt'], 'api_key' => ['section' => 'api_key']];
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    #[Test]
+    #[DataProvider('removedOptionsProvider')]
+    public function testShouldRejectTheRemovedOptions(array $config, string $option): void
+    {
+        // ASSERT
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage($option);
+
+        // ACT
+        $this->containerWith(config: $config);
+    }
+
+    /**
+     * @return array<string, array{config: array<string, mixed>, option: string}>
+     */
+    public static function removedOptionsProvider(): array
+    {
+        return [
+            'voter_enabled' => [
+                'config' => ['authorization' => ['voter_enabled' => false]],
+                'option' => 'voter_enabled',
+            ],
+            'fail_mode' => [
+                'config' => ['authorization' => ['http' => ['fail_mode' => 'open']]],
+                'option' => 'fail_mode',
+            ],
+            'top_level_platform_url' => [
+                'config' => ['authorization' => ['platform_url' => 'https://platform.test']],
+                'option' => 'platform_url',
+            ],
+            'firewall' => ['config' => ['firewall' => 'api'], 'option' => 'firewall'],
+        ];
+    }
+
+    /**
+     * Container of a minimal application: the bundle (extension and compiler pass) plus the
+     * framework services it needs.
+     *
      * @param array<string, mixed> $config
      */
     private function containerWith(array $config): ContainerBuilder
     {
         $container = new ContainerBuilder();
         $container->register('logger', NullLogger::class);
+        $container->register('cache.app', ArrayAdapter::class);
+        $container->register('my_pool', ArrayAdapter::class);
+        $container->register(HttpClientInterface::class, MockHttpClient::class);
+
+        (new IseazySecurityBundle())->build($container);
         (new IseazySecurityExtension())->load([$config], $container);
 
         return $container;
+    }
+
+    private function compiledProvider(ContainerBuilder $container): CapabilityProvider
+    {
+        $container->getDefinition(CapabilityAuthorizer::class)->setPublic(true);
+        $container->compile();
+
+        $provider = (new \ReflectionProperty(CapabilityAuthorizer::class, 'capabilityProvider'))
+            ->getValue($container->get(CapabilityAuthorizer::class));
+        $this->assertInstanceOf(CapabilityProvider::class, $provider);
+
+        return $provider;
+    }
+
+    private function innerOf(CachedCapabilityProvider $provider): CapabilityProvider
+    {
+        return (new \ReflectionProperty(CachedCapabilityProvider::class, 'inner'))->getValue($provider);
     }
 
     private function tokenOf(mixed $user): TokenInterface

@@ -154,24 +154,27 @@ public function testDescriptiveName(): void
 
 **Auto-registered Services:**
 - `config/services.yaml` registers `CapabilityFilter`; `IseazySecurityExtension` registers `CapabilityAuthorizer` and `CapabilityVoter` (always)
-- Consumer apps must register their own `CapabilityProvider` implementation
+- `authorization.http` → the bundle registers `HttpCapabilityProvider`; otherwise the app aliases its own `CapabilityProvider` (Platform)
+- `authorization.cache` decorates whichever `CapabilityProvider` is used (`iseazy_security.cached_capability_provider`)
+- `DependencyInjection/Compiler/CapabilityProviderPass`: with `authorization` enabled, exactly one provider or the container does not compile
+- Sections are enabled by writing them (`canBeEnabled()`); no `GlobalAuthorizationListener`: consumers need an `access_control` rule for the API
 
 **Environment Variables:**
 - Authentication: `IDAM_URI`, `IDAM_EXPECTED_ISSUER_URI`, `IDAM_AUDIENCE` (realm name), `API_KEY`
 - JWT accepts access tokens (`typ: Bearer`) of any client of the realm (one Keycloak client per brand)
-- Authorization: `PLATFORM_URL`, `PLATFORM_SERVICE_API_KEY`
+- Authorization (`authorization.http` defaults): `PLATFORM_URL`, `PLATFORM_SERVICE_API_KEY`
 
 ## Two Usage Scenarios
 
 **Producer (Platform):** Has database with capabilities. Implements `CapabilityProvider` using database queries. Provides HTTP API for consumers.
 
-**Consumer (Task/Supervisor):** No capability database. Uses `HttpCapabilityProvider` to fetch from Platform. Optionally wraps with `CachedCapabilityProvider` decorator.
+**Consumer (Task/Supervisor):** No capability database. Enables `authorization.http` so the bundle uses `HttpCapabilityProvider` to fetch from Platform (cached by the bundle).
 
 See `README.md` sections "Scenario 1" and "Scenario 2" for detailed setup.
 
 ## Common Patterns
 
-**Fail-Closed Security:** All errors in `HttpCapabilityProvider` throw `CapabilityProviderUnavailableException`. Default behavior is deny on error (configurable via `fail_mode: closed`).
+**Fail-Closed Security:** All errors in `HttpCapabilityProvider` throw `CapabilityProviderUnavailableException`, and any error denies (there is no fail-open option).
 
 **Decorator Pattern:** `CachedCapabilityProvider` decorates any `CapabilityProvider` with PSR-6 caching. No changes to decorated provider needed.
 
@@ -194,6 +197,8 @@ See `README.md` sections "Scenario 1" and "Scenario 2" for detailed setup.
 - `voter_enabled` removed; fail-closed without provider (`InternalServiceUser` still granted)
 - JWT only accepts access tokens (`typ: Bearer`); API Key constant-time and never empty;
   `HttpCapabilityProvider` never follows redirects; no token-platform fallback; hashed cache keys
+- Simplified configuration (`authorization.http`, cache for any provider, boot-time checks); removed
+  `GlobalAuthorizationListener`, `fail_mode` and the `platformId()` of the user interfaces
 
 **v3.0.0:**
 - Requires Symfony 7.4

@@ -88,7 +88,6 @@ class JwtAuthenticator extends AbstractAuthenticator implements AuthenticationEn
 
         $this->logger->debug('JWT authentication successful', [
             'user_id' => $payload['sub'],
-            'platform_id' => $payload['platform_id'] ?? null,
             'uri' => $request->getRequestUri(),
             'method' => $request->getMethod(),
         ]);

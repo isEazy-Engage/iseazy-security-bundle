@@ -69,7 +69,7 @@ final class CapabilityVoterTest extends TestCase
         $provider = $this->createMock(CapabilityProvider::class);
         $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider
             ->expects($this->once())
             ->method('capabilities')
@@ -94,7 +94,7 @@ final class CapabilityVoterTest extends TestCase
         $provider = $this->createMock(CapabilityProvider::class);
         $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider
             ->expects($this->once())
             ->method('capabilities')
@@ -119,7 +119,7 @@ final class CapabilityVoterTest extends TestCase
         $provider = $this->createMock(CapabilityProvider::class);
         $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider
             ->expects($this->once())
             ->method('capabilities')
@@ -145,7 +145,7 @@ final class CapabilityVoterTest extends TestCase
         $logger = $this->createMock(LoggerInterface::class);
         $voter = $this->voter(provider: $provider, logger: $logger);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider
             ->expects($this->once())
             ->method('capabilities')
@@ -175,7 +175,7 @@ final class CapabilityVoterTest extends TestCase
         $logger = $this->createMock(LoggerInterface::class);
         $voter = $this->voter(provider: $provider, logger: $logger);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider
             ->expects($this->once())
             ->method('capabilities')
@@ -212,7 +212,7 @@ final class CapabilityVoterTest extends TestCase
         $provider = $this->createMock(CapabilityProvider::class);
         $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider
             ->expects($this->once())
             ->method('capabilities')
@@ -279,7 +279,7 @@ final class CapabilityVoterTest extends TestCase
         $voter = $this->voter(provider: $this->capabilityProvider, logger: $logger);
 
         $attribute = 'capability:invalid-format-without-scope-and-context';
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
 
         $logger
             ->expects($this->once())
@@ -301,7 +301,7 @@ final class CapabilityVoterTest extends TestCase
         $logger = $this->createMock(LoggerInterface::class);
         $voter = $this->voter(provider: $this->capabilityProvider, logger: $logger);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
 
         $logger
             ->expects($this->once())
@@ -358,7 +358,7 @@ final class CapabilityVoterTest extends TestCase
         $provider = $this->createMock(CapabilityProvider::class);
         $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider
             ->expects($this->once())
             ->method('capabilities')
@@ -430,7 +430,7 @@ final class CapabilityVoterTest extends TestCase
         $provider = $this->createMock(CapabilityProvider::class);
         $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider
             ->expects($this->once())
             ->method('capabilities')
@@ -455,7 +455,7 @@ final class CapabilityVoterTest extends TestCase
         $provider = $this->createMock(CapabilityProvider::class);
         $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider
             ->expects($this->once())
             ->method('capabilities')
@@ -480,7 +480,7 @@ final class CapabilityVoterTest extends TestCase
         $provider = $this->createMock(CapabilityProvider::class);
         $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider
             ->expects($this->once())
             ->method('capabilities')
@@ -501,7 +501,7 @@ final class CapabilityVoterTest extends TestCase
         $provider = $this->createMock(CapabilityProvider::class);
         $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider
             ->expects($this->once())
             ->method('capabilities')
@@ -526,7 +526,7 @@ final class CapabilityVoterTest extends TestCase
         $provider = $this->createMock(CapabilityProvider::class);
         $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider->expects($this->once())
             ->method('capabilities')
             ->willReturn(new Capabilities([new Capability('view_user', Scope::BUSINESS, ['biz-a'])]));
@@ -613,7 +613,7 @@ final class CapabilityVoterTest extends TestCase
         $provider = $this->createMock(CapabilityProvider::class);
         $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-A');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider
             ->expects($this->once())
             ->method('capabilities')
@@ -634,7 +634,7 @@ final class CapabilityVoterTest extends TestCase
         $provider = $this->createMock(CapabilityProvider::class);
         $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-Z');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $askedPlatforms = [];
         $provider
             ->expects($this->exactly(2))
@@ -674,7 +674,7 @@ final class CapabilityVoterTest extends TestCase
                 : Capabilities::empty());
         $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-A');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
 
         // ACT
         $result = $voter->vote(
@@ -694,7 +694,7 @@ final class CapabilityVoterTest extends TestCase
         $provider = $this->createMock(CapabilityProvider::class);
         $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-A');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider
             ->expects($this->once())
             ->method('capabilities')
@@ -719,7 +719,7 @@ final class CapabilityVoterTest extends TestCase
         $provider = $this->createMock(CapabilityProvider::class);
         $voter = $this->voter(provider: $provider);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-A');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider
             ->expects($this->once())
             ->method('capabilities')
@@ -745,7 +745,7 @@ final class CapabilityVoterTest extends TestCase
         $logger = $this->createMock(LoggerInterface::class);
         $voter = $this->voter(provider: $provider, logger: $logger);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-A');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider
             ->expects($this->once())
             ->method('capabilities')
@@ -774,7 +774,7 @@ final class CapabilityVoterTest extends TestCase
         $logger = $this->createMock(LoggerInterface::class);
         $voter = $this->voter(provider: $provider, logger: $logger);
 
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-A');
+        $user = $this->createMockAuthorizationUser(userId: 'user-123');
         $provider->expects($this->never())->method('capabilities');
         $logger
             ->expects($this->once())
@@ -816,7 +816,7 @@ final class CapabilityVoterTest extends TestCase
 
         // ACT
         $result = $voter->vote(
-            $this->createMockToken($this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-456')),
+            $this->createMockToken($this->createMockAuthorizationUser(userId: 'user-123')),
             null,
             ['capability:view_user@platform:plat-456']
         );
@@ -853,7 +853,6 @@ final class CapabilityVoterTest extends TestCase
 
         $user = $this->createMock(AuthorizationUser::class);
         $user->method('userId')->willReturn('user-123');
-        $user->method('platformId')->willReturn('plat-456');
         $user->expects($this->never())->method('getRoles');
 
         // ACT
@@ -883,11 +882,10 @@ final class CapabilityVoterTest extends TestCase
         return $token;
     }
 
-    private function createMockAuthorizationUser(string $userId, string $platformId): AuthorizationUser
+    private function createMockAuthorizationUser(string $userId): AuthorizationUser
     {
         $user = $this->createStub(AuthorizationUser::class);
         $user->method('userId')->willReturn($userId);
-        $user->method('platformId')->willReturn($platformId);
         $user->method('getRoles')->willReturn(['ROLE_USER']);
 
         return $user;

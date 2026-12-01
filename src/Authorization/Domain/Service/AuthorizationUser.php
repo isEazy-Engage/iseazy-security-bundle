@@ -26,14 +26,12 @@ use Symfony\Component\Security\Core\User\UserInterface;
  *         return $this->id;
  *     }
  *
- *     public function platformId(): string
- *     {
- *         return $this->platform;
- *     }
- *
- *     // getRoles() from UserInterface covers role access
  * }
  * ```
+ *
+ * The user carries no platform for authorization: the platform of a check is always explicit
+ * (the context of a `platform` attribute or a PlatformSubject), resolved by each microservice,
+ * and never the platform of the token.
  */
 interface AuthorizationUser extends UserInterface
 {
@@ -45,14 +43,4 @@ interface AuthorizationUser extends UserInterface
      * @return string The user's unique identifier
      */
     public function userId(): string;
-
-    /**
-     * Returns the unique identifier of the platform context.
-     *
-     * This represents the platform/tenant scope in which the user operates.
-     * Typically a UUID extracted from the JWT token or user entity.
-     *
-     * @return string The platform's unique identifier
-     */
-    public function platformId(): string;
 }

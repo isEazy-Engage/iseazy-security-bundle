@@ -10,12 +10,9 @@ use Symfony\Component\Security\Core\User\UserInterface;
 /**
  * Note: intentionally does NOT extend AuthorizationUser.
  * API Key users are internal service accounts (InternalServiceUser) and
- * bypass capability checks entirely. The platformId is nullable because
- * service accounts may operate across all platforms.
+ * bypass capability checks entirely.
  */
 interface ApiKeyUserFactoryInterface extends InternalServiceUser
 {
-    public static function createFromApiKey(string $apiKey, ?string $platformId): UserInterface;
-
-    public function platformId(): ?string;
+    public static function createFromApiKey(string $apiKey): UserInterface;
 }
