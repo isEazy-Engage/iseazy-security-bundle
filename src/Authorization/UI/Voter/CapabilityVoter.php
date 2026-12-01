@@ -33,13 +33,16 @@ use Throwable;
  *   platform (a cache hit each with CachedCapabilityProvider).
  * - GLOBAL, BUSINESS, HIERARCHY scopes (or PLATFORM with a '*' context): the platform of
  *   the PlatformSubject passed as subject, which MUST be the platform the contexts belong to
- *   (see PlatformSubject). Without it, the platform of the token is used
- *   and logged (capability_voter_platform_from_token): deprecated, to be removed in a
- *   future major version.
+ *   (see PlatformSubject). Without it the check is denied (capability_voter_no_platform):
+ *   the platform of the token is never used.
+ *
+ * Build attributes with request values through CapabilityAttribute::of(): the attribute is granted
+ * when ANY of its contexts matches, so a raw "victim,mine" value must never be concatenated.
  *
  * Security Model: FAIL-CLOSED
  * - InternalServiceUser → GRANT (service-to-service access, no capability check)
- * - Malformed attribute → DENY (log error)
+ * - Malformed attribute (including a context that is not a single id) → DENY (log error)
+ * - GLOBAL/BUSINESS/HIERARCHY check without PlatformSubject → DENY (log error)
  * - User doesn't implement AuthorizationUser → DENY (log error)
  * - No CapabilityProvider configured, provider unavailable or any error → DENY
  *   (logged by CapabilityAuthorizer)
@@ -67,9 +70,10 @@ final class CapabilityVoter extends Voter
      * Format: capability:{action}@{scope}:{context1,context2,...}
      * - action: alphanumeric with underscores
      * - scope: global|platform|business|hierarchy
-     * - context: comma-separated alphanumeric IDs with hyphens, underscores, or wildcard (*)
+     * - context: comma-separated ids (see CapabilityAttribute::CONTEXT_PATTERN) or wildcard (*);
+     *   any other context makes the attribute malformed (deny)
      */
-    private const ATTRIBUTE_PATTERN = '/^capability:([a-z_]+)@(global|platform|business|hierarchy):(.+)$/i';
+    private const ATTRIBUTE_PATTERN = '/^capability:([a-z_]+)@(global|platform|business|hierarchy):(.+)$/iD';
 
     private const WILDCARD = '*';
 
@@ -92,7 +96,7 @@ final class CapabilityVoter extends Voter
 
     /**
      * @param string $attribute The capability attribute to check
-     * @param mixed $subject PlatformSubject for GLOBAL/BUSINESS/HIERARCHY checks; anything else is ignored
+     * @param mixed $subject PlatformSubject, required for GLOBAL/BUSINESS/HIERARCHY checks
      * @param TokenInterface $token The security token containing the user
      * @param Vote|null $vote Optional vote object to attach reasons (Symfony 7.3+)
      */
@@ -138,13 +142,19 @@ final class CapabilityVoter extends Voter
                 return false;
             }
 
-            $platformId = $this->platformOf($subject, $user, $attribute);
-            if ($platformId === '') {
+            // The platform must be explicit: never the platform of the token (see PlatformSubject)
+            if (!$subject instanceof PlatformSubject) {
                 $this->logger->error('capability_voter_no_platform', ['attribute' => $attribute]);
                 return false;
             }
 
-            return $this->authorizer->isGranted($user->userId(), $platformId, $action, $scope, $contextIds);
+            return $this->authorizer->isGranted(
+                $user->userId(),
+                $subject->platformId,
+                $action,
+                $scope,
+                $contextIds
+            );
         } catch (Throwable $e) {
             // Fail-closed: unexpected error, deny access
             $this->logger->error('capability_voter_unexpected_error', [
@@ -154,17 +164,6 @@ final class CapabilityVoter extends Voter
             ]);
             return false;
         }
-    }
-
-    private function platformOf(mixed $subject, AuthorizationUser $user, string $attribute): string
-    {
-        if ($subject instanceof PlatformSubject) {
-            return $subject->platformId;
-        }
-
-        $this->logger->notice('capability_voter_platform_from_token', ['attribute' => $attribute]);
-
-        return $user->platformId();
     }
 
     /**
@@ -198,6 +197,12 @@ final class CapabilityVoter extends Voter
 
         if ($contextIds === []) {
             return null;
+        }
+
+        foreach ($contextIds as $contextId) {
+            if (!CapabilityAttribute::isValidContext($contextId)) {
+                return null;
+            }
         }
 
         return [

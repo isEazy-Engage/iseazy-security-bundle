@@ -91,6 +91,7 @@ final class IseazySecurityExtension extends Extension
 
         if ($config['jwt']['enabled'] || $config['api_key']['enabled']) {
             $container->autowire(GlobalAuthorizationListener::class)
+                ->setArgument('$firewallName', $config['firewall'])
                 ->addTag('kernel.event_listener', ['event' => 'kernel.request', 'priority' => -100]);
         }
 
@@ -102,6 +103,7 @@ final class IseazySecurityExtension extends Extension
                 ->setArgument('$idamUri', '%env(IDAM_URI)%')
                 ->setArgument('$expectedIssuerUri', '%env(IDAM_EXPECTED_ISSUER_URI)%')
                 ->setArgument('$userFactory', $config['jwt']['user_class'])
+                ->setArgument('$allowedClients', $config['jwt']['allowed_clients'])
                 ->setArgument('$audience', '%env(IDAM_AUDIENCE)%')
                 ->addTag('security.authenticator')
                 ->addTag('monolog.logger', ['channel' => 'security']);

@@ -102,7 +102,11 @@ final class CapabilityVoterTest extends TestCase
             ->willReturn(new Capabilities([new Capability('view_user', Scope::BUSINESS, ['biz-a'])]));
 
         // ACT
-        $result = $voter->vote($this->createMockToken($user), null, ['capability:edit_user@business:biz-a']);
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            new PlatformSubject('plat-456'),
+            ['capability:edit_user@business:biz-a']
+        );
 
         // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_DENIED, $result);
@@ -123,7 +127,11 @@ final class CapabilityVoterTest extends TestCase
             ->willReturn(new Capabilities([new Capability('view_user', Scope::GLOBAL, ['*'])]));
 
         // ACT
-        $result = $voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a']);
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            new PlatformSubject('plat-456'),
+            ['capability:view_user@business:biz-a']
+        );
 
         // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_GRANTED, $result);
@@ -213,7 +221,7 @@ final class CapabilityVoterTest extends TestCase
             ]));
 
         // ACT
-        $result = $voter->vote($this->createMockToken($user), null, [$attribute]);
+        $result = $voter->vote($this->createMockToken($user), new PlatformSubject('plat-456'), [$attribute]);
 
         // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_GRANTED, $result);
@@ -328,6 +336,18 @@ final class CapabilityVoterTest extends TestCase
             'invalid_scope' => [
                 'attribute' => 'capability:view_user@invalid_scope:biz-a',
             ],
+            'context_with_space' => [
+                'attribute' => 'capability:view_user@business:biz a',
+            ],
+            'context_with_slash' => [
+                'attribute' => 'capability:view_user@business:biz-a/../biz-b',
+            ],
+            'context_with_trailing_newline' => [
+                'attribute' => "capability:view_user@business:biz-a\n",
+            ],
+            'context_with_partial_wildcard' => [
+                'attribute' => 'capability:view_user@business:biz-*',
+            ],
         ];
     }
 
@@ -348,7 +368,7 @@ final class CapabilityVoterTest extends TestCase
         // ACT
         $result = $voter->vote(
             $this->createMockToken($user),
-            null,
+            new PlatformSubject('plat-456'),
             ['capability:view_user@business:biz-a,biz-b,biz-c']
         );
 
@@ -418,7 +438,11 @@ final class CapabilityVoterTest extends TestCase
             ->willReturn(new Capabilities([new Capability('view_user', Scope::BUSINESS, ['biz-x', 'biz-y'])]));
 
         // ACT
-        $result = $voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a,biz-b']);
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            new PlatformSubject('plat-456'),
+            ['capability:view_user@business:biz-a,biz-b']
+        );
 
         // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_DENIED, $result);
@@ -439,7 +463,11 @@ final class CapabilityVoterTest extends TestCase
             ->willReturn(new Capabilities([new Capability('view_user', Scope::BUSINESS, ['*'])]));
 
         // ACT
-        $result = $voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a']);
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            new PlatformSubject('plat-456'),
+            ['capability:view_user@business:biz-a']
+        );
 
         // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_GRANTED, $result);
@@ -481,7 +509,11 @@ final class CapabilityVoterTest extends TestCase
             ->willReturn(Capabilities::empty());
 
         // ACT
-        $result = $voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a']);
+        $result = $voter->vote(
+            $this->createMockToken($user),
+            new PlatformSubject('plat-456'),
+            ['capability:view_user@business:biz-a']
+        );
 
         // ASSERT
         $this->assertEquals(VoterInterface::ACCESS_DENIED, $result);
@@ -502,7 +534,7 @@ final class CapabilityVoterTest extends TestCase
         // ACT — scope en mayúsculas, el regex acepta esto por el flag /i
         $result = $voter->vote(
             $this->createMockToken($user),
-            null,
+            new PlatformSubject('plat-456'),
             ['capability:view_user@BUSINESS:biz-a']
         );
 
@@ -733,80 +765,40 @@ final class CapabilityVoterTest extends TestCase
     }
 
     #[Test]
-    public function testShouldFallBackToTheTokenPlatformAndLogWithoutPlatformSubject(): void
+    #[DataProvider('attributesNeedingAPlatformSubjectProvider')]
+    public function testShouldDenyWithoutPlatformSubjectInsteadOfUsingTheTokenPlatform(string $attribute): void
     {
-        // ARRANGE
+        // ARRANGE — the token platform is never used: a wildcard the user holds there would grant
+        // the contexts of any other platform
         $provider = $this->createMock(CapabilityProvider::class);
         $logger = $this->createMock(LoggerInterface::class);
         $voter = $this->voter(provider: $provider, logger: $logger);
 
         $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-A');
-        $provider
-            ->expects($this->once())
-            ->method('capabilities')
-            ->with('user-123', 'plat-A')
-            ->willReturn(new Capabilities([new Capability('view_user', Scope::BUSINESS, ['biz-a'])]));
-        $logger
-            ->expects($this->once())
-            ->method('notice')
-            ->with('capability_voter_platform_from_token', ['attribute' => 'capability:view_user@business:biz-a']);
-
-        // ACT
-        $result = $voter->vote(
-            $this->createMockToken($user),
-            new \stdClass(),
-            ['capability:view_user@business:biz-a']
-        );
-
-        // ASSERT
-        $this->assertSame(VoterInterface::ACCESS_GRANTED, $result);
-    }
-
-    #[Test]
-    public function testShouldTreatAPlatformAttributeWithAWildcardContextAsNonPerPlatform(): void
-    {
-        // ARRANGE — '@platform:A,*' without subject: decided on the token platform, never on '*'
-        $provider = $this->createMock(CapabilityProvider::class);
-        $logger = $this->createMock(LoggerInterface::class);
-        $voter = $this->voter(provider: $provider, logger: $logger);
-
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: 'plat-T');
-        $provider
-            ->expects($this->once())
-            ->method('capabilities')
-            ->with('user-123', 'plat-T')
-            ->willReturn(Capabilities::empty());
-        $logger
-            ->expects($this->once())
-            ->method('notice')
-            ->with('capability_voter_platform_from_token', $this->anything());
-
-        // ACT
-        $result = $voter->vote(
-            $this->createMockToken($user),
-            null,
-            ['capability:view_business@platform:plat-A,*']
-        );
-
-        // ASSERT
-        $this->assertSame(VoterInterface::ACCESS_DENIED, $result);
-    }
-
-    #[Test]
-    public function testShouldDenyWhenTheTokenPlatformIsEmptyWithoutPlatformSubject(): void
-    {
-        // ARRANGE
-        $provider = $this->createMock(CapabilityProvider::class);
-        $voter = $this->voter(provider: $provider);
-
-        $user = $this->createMockAuthorizationUser(userId: 'user-123', platformId: '');
         $provider->expects($this->never())->method('capabilities');
+        $logger
+            ->expects($this->once())
+            ->method('error')
+            ->with('capability_voter_no_platform', ['attribute' => $attribute]);
 
         // ACT
-        $result = $voter->vote($this->createMockToken($user), null, ['capability:view_user@business:biz-a']);
+        $result = $voter->vote($this->createMockToken($user), new \stdClass(), [$attribute]);
 
         // ASSERT
         $this->assertSame(VoterInterface::ACCESS_DENIED, $result);
+    }
+
+    /**
+     * @return array<string, array{attribute: string}>
+     */
+    public static function attributesNeedingAPlatformSubjectProvider(): array
+    {
+        return [
+            'business' => ['attribute' => 'capability:view_user@business:biz-a'],
+            'hierarchy' => ['attribute' => 'capability:view_user@hierarchy:hier-a'],
+            'global' => ['attribute' => 'capability:view_user@global:*'],
+            'platform_with_wildcard' => ['attribute' => 'capability:view_business@platform:plat-A,*'],
+        ];
     }
 
     // ========== Fail-closed ==========

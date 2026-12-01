@@ -39,9 +39,19 @@ final class ApiKeyAuthenticator extends AbstractAuthenticator
 
     public function authenticate(Request $request): SelfValidatingPassport
     {
-        $apiKey = $request->headers->get('X-API-Key');
+        $apiKey = (string) $request->headers->get('X-API-Key', '');
 
-        if ($apiKey === null) {
+        // Fail-closed: with API_KEY empty (e.g. "API_KEY=" in a .env) an empty header would match
+        if ($this->apiKey === '') {
+            $this->logger->error('API Key authentication attempted but API_KEY is not configured', [
+                'uri' => $request->getRequestUri(),
+                'method' => $request->getMethod(),
+                'ip' => $request->getClientIp(),
+            ]);
+            throw new CustomUserMessageAuthenticationException('Invalid API Key');
+        }
+
+        if ($apiKey === '') {
             $this->logger->warning('API Key authentication attempted without key', [
                 'uri' => $request->getRequestUri(),
                 'method' => $request->getMethod(),
@@ -50,7 +60,8 @@ final class ApiKeyAuthenticator extends AbstractAuthenticator
             throw new CustomUserMessageAuthenticationException('No API Key provided');
         }
 
-        if ($apiKey !== $this->apiKey) {
+        // Constant-time comparison: a plain !== leaks through timing how much of the key matches
+        if (!hash_equals($this->apiKey, $apiKey)) {
             $this->logger->warning('Invalid API Key provided', [
                 'uri' => $request->getRequestUri(),
                 'method' => $request->getMethod(),

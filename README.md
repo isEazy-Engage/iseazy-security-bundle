@@ -17,7 +17,10 @@ composer require iseazy/security
 **JWT (Keycloak):**
 - `IDAM_URI` — URL base del servidor Keycloak
 - `IDAM_EXPECTED_ISSUER_URI` — URL del emisor esperado del JWT
-- `IDAM_AUDIENCE` — Audience del JWT (por defecto: `IsEazy`)
+- `IDAM_AUDIENCE` — Nombre del **realm** de Keycloak (por defecto: `IsEazy`). Pese al nombre, no es el
+  claim `aud`: los clientes aceptados se configuran en `jwt.allowed_clients` (paso 5)
+
+Usa `https` en `IDAM_URI` fuera de una red privada: de ahí se descargan las claves que validan los tokens.
 
 ```
 # .env
@@ -32,12 +35,19 @@ IDAM_AUDIENCE=IsEazy
 API_KEY=your_api_key_here
 ```
 
+Usa una clave larga y aleatoria (p. ej. `openssl rand -hex 32`). Si `API_KEY` está vacía, toda
+autenticación por API Key se rechaza. Un usuario de API Key es un `InternalServiceUser`: se salta
+todas las comprobaciones de capabilities.
+
 **Authorization (módulo de capabilities):**
 ```
 # .env
 PLATFORM_URL=https://platform.example.com
 PLATFORM_SERVICE_API_KEY=your-service-api-key-here
 ```
+
+`HttpCapabilityProvider` envía `PLATFORM_SERVICE_API_KEY` en la cabecera `X-API-Key`: usa `https` en
+`PLATFORM_URL` salvo dentro de una red privada. Nunca sigue redirecciones.
 
 3. Configura el firewall en tu archivo de configuración de seguridad:
 
@@ -97,9 +107,15 @@ class ApiKeyUserFactory implements ApiKeyUserFactoryInterface
 ```yaml
 # config/packages/iseazy_security.yaml
 iseazy_security:
+    firewall: api   # Firewall protegido por GlobalAuthorizationListener (por defecto: api)
     jwt:
         enabled: true
         user_class: App\Context\Security\Domain\Entity\User
+        # Obligatorio con JWT: clientes de Keycloak cuyos access tokens acepta esta API.
+        # Se acepta un token si su claim "azp" o uno de sus "aud" está en la lista, y su "typ" es "Bearer".
+        # No pongas "account": está en el "aud" de casi todos los tokens del realm.
+        allowed_clients:
+            - engage-front
     api_key:
         enabled: true
         user_class: App\Context\Security\Domain\Entity\ApiKeyUser
@@ -335,7 +351,8 @@ Attributes have the format `capability:{action}@{scope}:{context1,context2,...}`
 `CapabilityAuthorizer` (application service), which takes the decision:
 
 1. `InternalServiceUser` (service-to-service API key) → **granted**, no capability check.
-2. Malformed attribute, or a user that does not implement `AuthorizationUser` → **denied**.
+2. Malformed attribute (including a context that is not a single id `[A-Za-z0-9._-]+` or `*`), or
+   a user that does not implement `AuthorizationUser` → **denied**.
 3. **Platform of the check** — always explicit, never the roles of the token:
    - `platform` scope: each context of the attribute is its own platform.
      `capability:view_business@platform:B` is decided with the user's capabilities **in B**,
@@ -348,8 +365,8 @@ Attributes have the format `capability:{action}@{scope}:{context1,context2,...}`
      `hierarchy`, the platform of that business or hierarchy (of the record), not just the platform
      of the request (see the matching rule below). Build it with an id you have already resolved
      and validated: it rejects `*`, comma-separated lists and spaces. Without a `PlatformSubject`
-     the platform of the token is used and the notice `capability_voter_platform_from_token` is
-     logged (deprecated, to be removed in a future major).
+     the check is **denied** (error `capability_voter_no_platform`): the platform of the token is
+     never used.
 4. `CapabilityAuthorizer::isGranted($userId, $platformId, $action, $scope, $contextIds)` asks
    `CapabilityProvider::capabilities($userId, $platformId)` and grants if any of those capabilities
    matches any requested context.
@@ -367,6 +384,18 @@ So covering the scope is not enough: `view_user@platform:[plat-A]` does **not** 
 capabilities are the ones the user has in the `PlatformSubject` platform, a wrong subject (e.g.
 the request platform A for a business of B) lets a wildcard the user holds in A grant the business
 of B.
+
+**Build attributes with request values through `CapabilityAttribute::of()`**, never by
+concatenating strings: the voter grants when ANY context matches, so a header `victim,mine`
+concatenated into `capability:x@platform:` would be granted by `mine`. `CapabilityAttribute::of()`
+throws `InvalidArgumentException` on any context that is not a single id.
+
+```php
+use Iseazy\Security\Authorization\Domain\Model\Scope;
+use Iseazy\Security\Authorization\UI\Voter\CapabilityAttribute;
+
+$this->denyAccessUnlessGranted(CapabilityAttribute::of('edit_task', Scope::PLATFORM, $platformId));
+```
 
 ```php
 use Iseazy\Security\Authorization\UI\Voter\PlatformSubject;
@@ -477,7 +506,9 @@ services:
 ### Performance Recommendations
 
 1. **Use caching in consumer microservices**: Reduces HTTP calls to Platform
-2. **Tune cache TTL**: Balance between freshness and performance
+2. **Tune cache TTL**: Balance between freshness and performance. A revoked capability stays
+   granted until its cache entry expires, so keep the TTL short for sensitive actions. Whoever can
+   write to the cache pool can grant capabilities: keep the cache server private
 3. **Monitor HTTP timeouts**: Adjust timeout based on network latency
 4. **Use fail-closed mode in production**: Safer default (deny on error)
 

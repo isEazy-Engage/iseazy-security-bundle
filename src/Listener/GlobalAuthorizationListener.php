@@ -13,11 +13,15 @@ use Symfony\Component\Uid\Uuid;
 
 final readonly class GlobalAuthorizationListener
 {
-    private const API_FIREWALL = 'security.firewall.map.context.api';
+    private const FIREWALL_CONTEXT_PREFIX = 'security.firewall.map.context.';
 
+    /**
+     * @param string $firewallName Firewall protected by this listener (iseazy_security.firewall)
+     */
     public function __construct(
         private Security $security,
-        private LoggerInterface $logger
+        private LoggerInterface $logger,
+        private string $firewallName = 'api',
     ) {
     }
 
@@ -30,7 +34,7 @@ final readonly class GlobalAuthorizationListener
         $request = $event->getRequest();
         $firewallContext = $request->attributes->get('_firewall_context');
 
-        if ($firewallContext !== null && $firewallContext !== self::API_FIREWALL) {
+        if ($firewallContext !== null && $firewallContext !== self::FIREWALL_CONTEXT_PREFIX . $this->firewallName) {
             return;
         }
 

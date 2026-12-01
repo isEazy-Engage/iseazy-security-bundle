@@ -13,6 +13,13 @@ roles or the platform of the token. Major version: it removes a configuration op
 the `CapabilityProvider` port.
 
 ### Added
+- `Authorization\UI\Voter\CapabilityAttribute::of($action, $scope, ...$contextIds)`: builds a voter
+  attribute and rejects any context that is not a single id. Use it whenever a context comes from
+  the request: the voter grants when ANY context matches, so a raw `victim,mine` value concatenated
+  into the attribute would be granted by `mine`.
+- Option `iseazy_security.firewall` (default `api`): the firewall protected by
+  `GlobalAuthorizationListener`. Before it was hardcoded to `api`, and a firewall with another name
+  was silently not protected.
 - `Authorization\Application\CapabilityAuthorizer`: application service with the generic decision
   `isGranted(userId, platformId, action, scope, contextIds)`. Fail-closed, never throws. Registered
   by the bundle and autowirable by type, for consumers that need the decision outside the voter.
@@ -32,14 +39,17 @@ the `CapabilityProvider` port.
   `capability_voter_provider_unavailable` / `capability_voter_unexpected_error`), with `user_id`,
   `platform_id`, `action`, `scope` and `context_ids` instead of `attribute`. Review alerts that
   filter by the old names. The voter keeps `capability_voter_unexpected_error` only for its own
-  unexpected errors, and adds `capability_voter_no_platform` (error, check without platform → deny)
-  and `capability_voter_platform_from_token` (notice, see Deprecated).
+  unexpected errors, and adds `capability_voter_no_platform` (error, check without platform → deny).
 - `CapabilityAuthorizer` treats an empty user, or a platform that is empty, `*`, a comma-separated
   list or padded with spaces, as an invalid request (deny); `PlatformSubject` rejects the same
   platform values: the provider only ever receives a single platform id.
 - With `platform` scope and several contexts, the voter asks the provider once per platform.
 
 ### Removed
+- **BREAKING:** the fallback to the platform of the token. A `global`, `business` or `hierarchy`
+  check (or `platform` with a `*` context) without a `PlatformSubject` is **denied** and logged as
+  `capability_voter_no_platform`. With the platform of the token, a wildcard capability the user
+  holds there granted the contexts of any other platform.
 - **BREAKING:** configuration option `iseazy_security.authorization.voter_enabled`. A configuration
   that still sets it fails with `Unrecognized option "voter_enabled"`. The voter is always active.
 - **BREAKING:** `$roles` parameter of `CapabilityProvider::capabilities()`: the signature is now
@@ -49,23 +59,41 @@ the `CapabilityProvider` port.
   LoggerInterface $logger)`. The voter is `@internal`: it is registered by the bundle.
 
 ### Security
+- **BREAKING:** `JwtAuthenticator` only accepts **access tokens issued for an allowed client**:
+  `typ` must be `Bearer` and the `azp` claim or one of the `aud` values must be in the new required
+  option `iseazy_security.jwt.allowed_clients`. Before, any token signed by the realm was accepted
+  (tokens of any other client of the realm, ID tokens). The constructor has a new required
+  `array $allowedClients` parameter before `$audience` (which is the realm name, not the `aud` claim).
+- `ApiKeyAuthenticator` compares the key in constant time (`hash_equals`) and rejects every
+  request when `API_KEY` is empty (before, an empty `X-API-Key` header matched an empty `API_KEY`
+  and authenticated an `InternalServiceUser`, which bypasses every capability check).
+- `HttpCapabilityProvider` never follows redirects (`max_redirects: 0`): Symfony HttpClient keeps
+  custom headers on a redirect to another host, so `X-API-Key` would have been sent there. A 3xx or
+  any status other than 200/4xx/5xx makes the provider unavailable (no retry), logged as
+  `http_capability_provider_redirect_refused` / `http_capability_provider_unexpected_status`.
+- `CapabilityVoter` rejects (as malformed, deny) any context that is not a single id
+  (`[A-Za-z0-9._-]+`) or `*`, and a trailing newline in the attribute.
+- `CachedCapabilityProvider` keys are `{prefix}__{sha256 of the platform and user}`: the sanitized
+  keys let two different (platform, user) pairs share an entry (e.g. `a:b` and `a_b`). Existing
+  entries are not read any more (one cache miss per user and platform after the upgrade).
+- Requires Symfony `^7.4.24` for `security-http`, `security-core`, `http-kernel` and `http-client`
+  (CVE-2026-134790, CVE-2026-133753, CVE-2026-133743, CVE-2026-133750, CVE-2026-133757,
+  CVE-2026-133758, CVE-2026-134792).
 - Without a `CapabilityProvider`, `capability:` attributes are **denied** (before: granted).
   `InternalServiceUser` is still granted.
 - The `CapabilityProvider` contract requires the roles of the user in the requested platform and
   an empty set when the user has no access to it: the platform may come from the client.
 
-### Deprecated
-- Falling back to the platform of the token when a `global`, `business` or `hierarchy` check has
-  no `PlatformSubject` (notice `capability_voter_platform_from_token`). It will be removed in a
-  future major version.
-
 ### Upgrade from 3.x
-1. Remove `voter_enabled` from `config/packages/iseazy_security.yaml`.
+1. Remove `voter_enabled` from `config/packages/iseazy_security.yaml`. With JWT enabled, add
+   `jwt.allowed_clients` with the Keycloak clients whose tokens the API accepts (e.g. the front
+   ends). If your API firewall is not called `api`, set `firewall`.
 2. Own `CapabilityProvider` implementations: drop the `$roles` parameter, resolve the user's roles
    in `$platformId` and return `Capabilities::empty()` when the user has no access to it.
 3. `capability:x@platform:{id}` attributes: pass the platform of the request or of the record,
    never the platform of the token. For the other scopes pass a `PlatformSubject` with the platform
-   the business or hierarchy belongs to.
+   the business or hierarchy belongs to: without it the check is now denied. Build attributes that
+   contain request values with `CapabilityAttribute::of()`.
 
 ## [3.0.0] - 2026-11-17
 

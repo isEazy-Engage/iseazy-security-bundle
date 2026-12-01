@@ -55,6 +55,47 @@ final class GlobalAuthorizationListenerTest extends TestCase
     }
 
     #[Test]
+    public function testShouldProtectTheConfiguredFirewall(): void
+    {
+        // ARRANGE — a consumer whose API firewall is not called "api"
+        $listener = new GlobalAuthorizationListener($this->security, new NullLogger(), firewallName: 'main_api');
+        $request = new Request();
+        $request->attributes->set('_firewall_context', 'security.firewall.map.context.main_api');
+        $event = new RequestEvent(
+            $this->createStub(HttpKernelInterface::class),
+            $request,
+            HttpKernelInterface::MAIN_REQUEST
+        );
+        $this->security->method('getUser')->willReturn(null);
+
+        // ASSERT
+        $this->expectException(AccessDeniedHttpException::class);
+
+        // ACT
+        $listener->onKernelRequest($event);
+    }
+
+    #[Test]
+    public function testShouldIgnoreTheDefaultApiFirewallWhenAnotherOneIsConfigured(): void
+    {
+        // ARRANGE
+        $listener = new GlobalAuthorizationListener($this->security, new NullLogger(), firewallName: 'main_api');
+        $request = new Request();
+        $request->attributes->set('_firewall_context', 'security.firewall.map.context.api');
+        $event = new RequestEvent(
+            $this->createStub(HttpKernelInterface::class),
+            $request,
+            HttpKernelInterface::MAIN_REQUEST
+        );
+
+        // ASSERT
+        $this->security->expects($this->never())->method('getUser');
+
+        // ACT
+        $listener->onKernelRequest($event);
+    }
+
+    #[Test]
     public function testThrowsBadRequestForInvalidUuid(): void
     {
         // ARRANGE

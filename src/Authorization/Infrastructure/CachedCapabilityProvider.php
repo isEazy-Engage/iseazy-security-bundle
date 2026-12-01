@@ -30,9 +30,13 @@ use Throwable;
  * - Cache errors are logged but don't prevent capability resolution
  *
  * PSR-6 Cache Key Format:
- * - Pattern: {keyPrefix}__{platformId}__{userId}
- * - Prohibited characters are replaced with underscores
- * - Example: "capabilities__user__abc123-def456__user-789xyz"
+ * - Pattern: {keyPrefix}__{sha256 of the (platformId, userId) pair}
+ * - Example: "capabilities__user__3f1c…" (64 hex characters)
+ *
+ * Security notes:
+ * - A revoked capability stays granted until its entry expires (TTL): keep the TTL short
+ * - Whoever can write to the cache pool can grant capabilities: use a pool not shared with
+ *   untrusted code, on a cache server not reachable from outside
  *
  * Configuration Example (services.yaml):
  * ```yaml
@@ -156,10 +160,12 @@ final readonly class CachedCapabilityProvider implements CapabilityProvider
     /**
      * Builds a PSR-6 compliant cache key.
      *
-     * Format: {keyPrefix}__{platformId}__{userId}
+     * Format: {keyPrefix}__{sha256(platformId, userId)}
      *
-     * PSR-6 prohibited characters (@, :, ,, {, }, (, ), /, \, space) are replaced
-     * with underscores to ensure compatibility.
+     * The ids are hashed, not sanitized: replacing characters or joining with a separator lets two
+     * different (platform, user) pairs share a key (e.g. "a:b" and "a_b", or "x__y" + "z" and
+     * "x" + "y__z"), and a user would then get the capabilities cached for another pair.
+     * The platform id is length-prefixed so the pair is encoded unambiguously.
      *
      * @param string $userId The user ID
      * @param string $platformId The platform ID
@@ -168,9 +174,8 @@ final readonly class CachedCapabilityProvider implements CapabilityProvider
      */
     private function buildCacheKey(string $userId, string $platformId): string
     {
-        $key = sprintf('%s__%s__%s', $this->keyPrefix, $platformId, $userId);
+        $prefix = str_replace(self::PSR6_PROHIBITED_CHARS, '_', $this->keyPrefix);
 
-        // Replace PSR-6 prohibited characters with underscores
-        return str_replace(self::PSR6_PROHIBITED_CHARS, '_', $key);
+        return sprintf('%s__%s', $prefix, hash('sha256', strlen($platformId) . ':' . $platformId . $userId));
     }
 }

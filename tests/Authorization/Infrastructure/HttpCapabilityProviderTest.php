@@ -321,6 +321,82 @@ final class HttpCapabilityProviderTest extends TestCase
     }
 
     #[Test]
+    public function testShouldNeverFollowRedirects(): void
+    {
+        // ARRANGE
+        $requestCallback = function (string $method, string $url, array $options) {
+            $this->assertSame(0, $options['max_redirects']);
+
+            return new MockResponse(json_encode(['capabilities' => []]), ['http_code' => 200]);
+        };
+
+        $provider = new HttpCapabilityProvider(
+            platformUrl: self::PLATFORM_URL,
+            serviceApiKey: self::SERVICE_API_KEY,
+            httpClient: new MockHttpClient($requestCallback),
+            logger: $this->logger,
+        );
+
+        // ACT & ASSERT - verified by callback
+        $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+    }
+
+    #[Test]
+    public function testShouldThrowWithoutRetryingWhenPlatformRedirects(): void
+    {
+        // ARRANGE — a redirect to another host must not take the API key with it
+        $logger = $this->createMock(LoggerInterface::class);
+        $logger->expects($this->once())
+            ->method('error')
+            ->with('http_capability_provider_redirect_refused', $this->callback(
+                static fn(array $context): bool => $context['status_code'] === 302
+            ));
+        $httpClient = new MockHttpClient([
+            new MockResponse('', ['http_code' => 302, 'response_headers' => ['Location' => 'https://evil.test/']]),
+        ]);
+
+        $provider = new HttpCapabilityProvider(
+            platformUrl: self::PLATFORM_URL,
+            serviceApiKey: self::SERVICE_API_KEY,
+            httpClient: $httpClient,
+            logger: $logger,
+            retryBackoffMs: 0,
+        );
+
+        // ACT
+        try {
+            $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+            $this->fail('A redirect must make the provider unavailable');
+        } catch (CapabilityProviderUnavailableException) {
+            // ASSERT
+            $this->assertSame(1, $httpClient->getRequestsCount());
+        }
+    }
+
+    #[Test]
+    public function testShouldThrowWithoutRetryingOnAnUnexpectedSuccessStatus(): void
+    {
+        // ARRANGE
+        $httpClient = new MockHttpClient([new MockResponse('', ['http_code' => 204])]);
+        $provider = new HttpCapabilityProvider(
+            platformUrl: self::PLATFORM_URL,
+            serviceApiKey: self::SERVICE_API_KEY,
+            httpClient: $httpClient,
+            logger: $this->logger,
+            retryBackoffMs: 0,
+        );
+
+        // ACT
+        try {
+            $provider->capabilities(self::USER_ID, self::PLATFORM_ID);
+            $this->fail('An unexpected status must make the provider unavailable');
+        } catch (CapabilityProviderUnavailableException) {
+            // ASSERT
+            $this->assertSame(1, $httpClient->getRequestsCount());
+        }
+    }
+
+    #[Test]
     public function testSendsUserIdInPathAndPlatformIdInQueryString(): void
     {
         // ARRANGE

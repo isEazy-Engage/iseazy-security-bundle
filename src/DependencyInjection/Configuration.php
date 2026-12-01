@@ -16,6 +16,14 @@ final class Configuration implements ConfigurationInterface
 
         $rootNode
             ->children()
+                ->scalarNode('firewall')
+                    ->defaultValue('api')
+                    ->cannotBeEmpty()
+                    ->info(
+                        'Name of the firewall protected by the global authentication listener'
+                        . ' (an unauthenticated request in it is rejected)'
+                    )
+                ->end()
                 ->arrayNode('jwt')
                     ->addDefaultsIfNotSet()
                     ->info('JWT authentication via Keycloak')
@@ -28,6 +36,18 @@ final class Configuration implements ConfigurationInterface
                             ->defaultNull()
                             ->info('Fully qualified class name implementing JwtUserFactoryInterface')
                         ->end()
+                        ->arrayNode('allowed_clients')
+                            ->info(
+                                'Keycloak clients whose access tokens are accepted (checked against the'
+                                . ' "azp" and "aud" claims). Required when jwt.enabled is true'
+                            )
+                            ->example(['engage-front', 'engage-backoffice'])
+                            ->scalarPrototype()->cannotBeEmpty()->end()
+                        ->end()
+                    ->end()
+                    ->validate()
+                        ->ifTrue(static fn(array $jwt): bool => $jwt['enabled'] && $jwt['allowed_clients'] === [])
+                        ->thenInvalid('iseazy_security.jwt.allowed_clients must list at least one Keycloak client.')
                     ->end()
                 ->end()
                 ->arrayNode('api_key')

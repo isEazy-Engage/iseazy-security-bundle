@@ -27,6 +27,16 @@ class JwtAuthenticator extends AbstractAuthenticator implements AuthenticationEn
     private const JWKS_CACHE_KEY = 'jwks_cache';
     private const JWKS_CACHE_TTL = 300;
 
+    /** Keycloak marks access tokens with typ "Bearer" (ID tokens: "ID", refresh tokens: "Refresh"). */
+    private const ACCESS_TOKEN_TYPE = 'Bearer';
+
+    /**
+     * @param string[] $allowedClients Keycloak clients whose access tokens this API accepts: the token
+     *                                 is accepted when its "azp" (client that requested it) or one of
+     *                                 its "aud" values is in this list. Never empty.
+     * @param string $audience Keycloak realm name (IDAM_AUDIENCE). Despite the name, it is not the
+     *                         "aud" claim: the clients are checked with $allowedClients.
+     */
     public function __construct(
         private readonly string $idamUri,
         private readonly string $expectedIssuerUri,
@@ -34,8 +44,14 @@ class JwtAuthenticator extends AbstractAuthenticator implements AuthenticationEn
         private readonly CacheInterface $cache,
         private readonly HttpClientInterface $httpClient,
         private readonly LoggerInterface $logger,
+        private readonly array $allowedClients,
         private readonly string $audience = 'IsEazy'
     ) {
+        $invalidClients = array_filter($allowedClients, static fn($client) => !is_string($client) || $client === '');
+        if ($allowedClients === [] || $invalidClients !== []) {
+            throw new \LogicException('JwtAuthenticator requires a non-empty list of allowed Keycloak clients.');
+        }
+
         if (!is_subclass_of($userFactory, JwtUserFactoryInterface::class)) {
             throw new \LogicException(
                 sprintf(
@@ -113,17 +129,58 @@ class JwtAuthenticator extends AbstractAuthenticator implements AuthenticationEn
     private function validateToken(\stdClass $decoded): void
     {
         $expectedIssuer = $this->getIssuerCertKeycloak();
+        $issuer = $decoded->iss ?? null;
 
-        if ($decoded->iss !== $expectedIssuer) {
+        if ($issuer !== $expectedIssuer) {
             $this->logger->warning('JWT issuer validation failed', [
                 'expected_issuer' => $expectedIssuer,
-                'received_issuer' => $decoded->iss,
+                'received_issuer' => is_scalar($issuer) ? $issuer : null,
                 'subject' => $decoded->sub ?? null,
             ]);
-            throw new UnexpectedValueException(
-                sprintf('Invalid issuer. Expected: %s, got: %s', $expectedIssuer, $decoded->iss)
-            );
+            throw new UnexpectedValueException('Invalid issuer');
         }
+
+        // Only access tokens: an ID token of the same realm is signed with the same key
+        $type = $decoded->typ ?? null;
+        if ($type !== self::ACCESS_TOKEN_TYPE) {
+            $this->logger->warning('JWT is not an access token', [
+                'received_type' => is_scalar($type) ? $type : null,
+                'subject' => $decoded->sub ?? null,
+            ]);
+            throw new UnexpectedValueException('Invalid token type');
+        }
+
+        // Only tokens issued for an allowed client: any client of the realm can obtain a signed token
+        $clients = $this->clientsOf($decoded);
+        if (array_intersect($clients, $this->allowedClients) === []) {
+            $this->logger->warning('JWT client validation failed', [
+                'received_clients' => $clients,
+                'subject' => $decoded->sub ?? null,
+            ]);
+            throw new UnexpectedValueException('Token not issued for an allowed client');
+        }
+    }
+
+    /**
+     * Clients the token was issued for: "azp" (authorized party) and the "aud" values.
+     *
+     * @return string[]
+     */
+    private function clientsOf(\stdClass $decoded): array
+    {
+        $clients = [];
+        if (isset($decoded->azp) && is_string($decoded->azp)) {
+            $clients[] = $decoded->azp;
+        }
+
+        $audience = $decoded->aud ?? [];
+        foreach (is_array($audience) ? $audience : [$audience] as $value) {
+            if (is_string($value) && $value !== '') {
+                $clients[] = $value;
+            }
+        }
+
+        return array_values(array_unique($clients));
     }
 
     private function decodeAndValidate(string $token): array
