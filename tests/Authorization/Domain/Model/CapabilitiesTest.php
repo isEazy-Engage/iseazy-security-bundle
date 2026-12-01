@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Authorization\Domain\Model;
 
+use Iseazy\Security\Authorization\Domain\Exception\InvalidCapabilityException;
 use Iseazy\Security\Authorization\Domain\Model\Capabilities;
 use Iseazy\Security\Authorization\Domain\Model\Capability;
 use Iseazy\Security\Authorization\Domain\Model\Scope;
@@ -524,5 +525,65 @@ final class CapabilitiesTest extends TestCase
         $this->assertNotSame($caps1, $merged);
         $this->assertNotSame($caps2, $merged);
         $this->assertCount(2, $merged);
+    }
+
+    #[Test]
+    public function noAccessHasNoCapabilitiesAndNoPlatformAccess(): void
+    {
+        $caps = Capabilities::noAccess();
+
+        $this->assertTrue($caps->isEmpty());
+        $this->assertFalse($caps->hasPlatformAccess());
+    }
+
+    #[Test]
+    public function emptyHasPlatformAccess(): void
+    {
+        $this->assertTrue(Capabilities::empty()->hasPlatformAccess());
+        $this->assertTrue(new Capabilities([new Capability('view_user', Scope::GLOBAL, ['*'])])->hasPlatformAccess());
+        $this->assertTrue(Capabilities::fromArray([])->hasPlatformAccess());
+    }
+
+    #[Test]
+    public function constructorThrowsWithCapabilitiesAndWithoutPlatformAccess(): void
+    {
+        $this->expectException(InvalidCapabilityException::class);
+        $this->expectExceptionMessage('capabilities_without_platform_access');
+
+        new Capabilities([new Capability('view_user', Scope::GLOBAL, ['*'])], hasPlatformAccess: false);
+    }
+
+    #[Test]
+    public function addToNoAccessThrows(): void
+    {
+        $this->expectException(InvalidCapabilityException::class);
+
+        Capabilities::noAccess()->add(new Capability('view_user', Scope::GLOBAL, ['*']));
+    }
+
+    #[Test]
+    public function mergeKeepsThePlatformAccessOfThisCollection(): void
+    {
+        $this->assertFalse(Capabilities::noAccess()->merge(Capabilities::empty())->hasPlatformAccess());
+        $this->assertTrue(Capabilities::empty()->merge(Capabilities::noAccess())->hasPlatformAccess());
+    }
+
+    #[Test]
+    public function mergeIntoNoAccessWithCapabilitiesThrows(): void
+    {
+        $this->expectException(InvalidCapabilityException::class);
+
+        Capabilities::noAccess()->merge(new Capabilities([new Capability('view_user', Scope::GLOBAL, ['*'])]));
+    }
+
+    #[Test]
+    public function filterByActionsKeepsThePlatformAccess(): void
+    {
+        $this->assertFalse(Capabilities::noAccess()->filterByActions(['view_user'])->hasPlatformAccess());
+        $this->assertTrue(
+            new Capabilities([new Capability('view_user', Scope::GLOBAL, ['*'])])
+                ->filterByActions(['edit_user'])
+                ->hasPlatformAccess()
+        );
     }
 }
