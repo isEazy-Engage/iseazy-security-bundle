@@ -1,6 +1,8 @@
 {
   "name": "iseazy/security",
+  "description": "Authentication (Keycloak JWT and API key) and capability-based authorization for the IsEazy microservices",
   "type": "symfony-bundle",
+  "license": "proprietary",
   "autoload": {
     "psr-4": {
       "Iseazy\\Security\\": "src/"
@@ -17,7 +19,7 @@
     }
   ],
   "require": {
-    "php": ">=8.3",
+    "php": ">=8.5",
     "symfony/security-http": "^7.4.24",
     "symfony/config": "^7.4",
     "symfony/dependency-injection": "^7.4",
@@ -46,5 +48,10 @@
   "scripts": {
     "cs": "phpcs --standard=PSR12 src tests",
     "cbf": "phpcbf --standard=PSR12 src tests"
+  },
+  "config": {
+    "platform": {
+      "php": "8.5.0"
+    }
   }
 }

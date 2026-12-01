@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **iseazy/security** is a Symfony 7.4 bundle providing authentication and authorization for IsEazy microservices. Current version: 4.0.0 (Symfony 7.4). Symfony 6.4 consumers use 2.x
 
-**Stack:** PHP 8.3+, Symfony 7.4, PHPUnit 11.5, PSR-12
+**Stack:** PHP 8.5+, Symfony 7.4, PHPUnit 11.5, PSR-12
 
 **Two Main Features:**
 1. **Authentication** (`Security\` namespace): JWT (Keycloak) + API Key authenticators
@@ -23,6 +23,8 @@ composer cbf
 
 # Syntax check
 php -l src/path/to/file.php
+
+# CI (.github/workflows/ci.yml): validate, tests, cs and audit on PHP 8.5, lowest and highest deps
 
 # Run tests (when PHPUnit is configured)
 vendor/bin/phpunit

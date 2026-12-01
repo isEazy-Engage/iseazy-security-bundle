@@ -40,6 +40,8 @@ Major version: it changes the configuration, the `CapabilityProvider` port and t
   that record): wildcard capabilities of that platform match any context.
 
 ### Changed
+- **BREAKING:** requires PHP `>=8.5` (all the consumers already run on 8.5); `config.platform.php`
+  is `8.5.0`, so the lock resolves for it.
 - **BREAKING (configuration):** every section is enabled by writing it (`jwt: { user_class: ... }`,
   `authorization: ~`); `enabled: true` is still accepted. `jwt.user_class` and
   `api_key.user_class` are required when their section is enabled.
@@ -106,6 +108,9 @@ Major version: it changes the configuration, the `CapabilityProvider` port and t
   `HttpCapabilityProvider` logs the length of an invalid response instead of its first 200 bytes.
 - `firebase/php-jwt` is required as `^7.0.5` (it was pinned to `v7.0.5`, so microservices could not
   get its security fixes); `psr/cache` and `psr/log` as `^3.0`.
+- CI workflow (`.github/workflows/ci.yml`): `composer validate`, tests, PSR-12 and `composer audit`
+  on every pull request, with the lowest and the highest dependencies allowed on PHP 8.5. Actions
+  pinned by commit SHA, read-only token.
 - Optional `API_KEY_ALTERNATIVE`: a second key accepted by `ApiKeyAuthenticator`, to rotate the
   shared key microservice by microservice without a coordinated deploy (see the README). Ignored
   when not defined; both comparisons always run in constant time.
