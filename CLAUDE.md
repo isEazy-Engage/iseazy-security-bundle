@@ -158,7 +158,7 @@ public function testDescriptiveName(): void
 
 **Environment Variables:**
 - Authentication: `IDAM_URI`, `IDAM_EXPECTED_ISSUER_URI`, `IDAM_AUDIENCE` (realm name), `API_KEY`
-- JWT also requires the `iseazy_security.jwt.allowed_clients` option (accepted `azp`/`aud` clients)
+- JWT accepts access tokens (`typ: Bearer`) of any client of the realm (one Keycloak client per brand)
 - Authorization: `PLATFORM_URL`, `PLATFORM_SERVICE_API_KEY`
 
 ## Two Usage Scenarios
@@ -192,7 +192,7 @@ See `README.md` sections "Scenario 1" and "Scenario 2" for detailed setup.
 - `CapabilityAuthorizer` (Application) and `PlatformSubject`; the voter decides on the explicit platform
 - `CapabilityProvider::capabilities(userId, platformId)` without roles; provider returns empty without access
 - `voter_enabled` removed; fail-closed without provider (`InternalServiceUser` still granted)
-- JWT checks `typ`, `azp`/`aud` (`jwt.allowed_clients`); API Key constant-time and never empty;
+- JWT only accepts access tokens (`typ: Bearer`); API Key constant-time and never empty;
   `HttpCapabilityProvider` never follows redirects; no token-platform fallback; hashed cache keys
 
 **v3.0.0:**

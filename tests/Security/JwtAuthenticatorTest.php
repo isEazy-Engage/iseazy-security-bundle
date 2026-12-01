@@ -20,7 +20,6 @@ use Symfony\Contracts\HttpClient\HttpClientInterface;
 
 class JwtAuthenticatorTest extends TestCase
 {
-    private const ALLOWED_CLIENT = 'engage-front';
     private const KEY_ID = 'test-key';
 
     /** @var array{private: string, jwks: array<string, mixed>}|null */
@@ -31,8 +30,7 @@ class JwtAuthenticatorTest extends TestCase
         string $issuerUri = 'http://fake-keycloak.test',
         ?string $userFactoryClass = null,
         ?CacheInterface $cache = null,
-        ?HttpClientInterface $httpClient = null,
-        array $allowedClients = [self::ALLOWED_CLIENT]
+        ?HttpClientInterface $httpClient = null
     ): JwtAuthenticator {
         $userFactory = $userFactoryClass ?? $this->dummyUserFactory()::class;
 
@@ -43,12 +41,11 @@ class JwtAuthenticatorTest extends TestCase
             cache: $cache ?? $this->createStub(CacheInterface::class),
             httpClient: $httpClient ?? $this->createStub(HttpClientInterface::class),
             logger: new NullLogger(),
-            allowedClients: $allowedClients,
         );
     }
 
     /**
-     * Access token as Keycloak issues it for the allowed client, with $overrides applied
+     * Access token as Keycloak issues it, with $overrides applied
      * (a null value removes the claim). Signed with a key pair generated for the test run.
      *
      * @param array<string, mixed> $overrides
@@ -59,7 +56,7 @@ class JwtAuthenticatorTest extends TestCase
             'sub' => 'f:realm:c34fc026-c263-4a9e-ad0d-98c6d67bf769',
             'iss' => 'http://fake-keycloak.test/realms/IsEazy',
             'typ' => 'Bearer',
-            'azp' => self::ALLOWED_CLIENT,
+            'azp' => 'demo',
             'aud' => 'account',
             'exp' => time() + 3600,
             'iat' => time(),
@@ -100,13 +97,9 @@ class JwtAuthenticatorTest extends TestCase
 
     /**
      * Authenticator whose JWKS is the test key pair (no HTTP call).
-     *
-     * @param string[] $allowedClients
      */
-    private function authenticatorWithTestJwks(
-        string $userFactoryClass,
-        array $allowedClients = [self::ALLOWED_CLIENT]
-    ): JwtAuthenticator {
+    private function authenticatorWithTestJwks(string $userFactoryClass): JwtAuthenticator
+    {
         $authenticator = $this->getMockBuilder(JwtAuthenticator::class)
             ->setConstructorArgs([
                 'http://fake-keycloak.test',
@@ -115,7 +108,6 @@ class JwtAuthenticatorTest extends TestCase
                 $this->createStub(CacheInterface::class),
                 $this->createStub(HttpClientInterface::class),
                 new NullLogger(),
-                $allowedClients,
             ])
             ->onlyMethods(['fetchJwks'])
             ->getMock();
@@ -185,12 +177,12 @@ class JwtAuthenticatorTest extends TestCase
     }
 
     #[Test]
-    public function testShouldAcceptATokenWhoseAudienceIsAnAllowedClient(): void
+    public function testShouldAcceptAnAccessTokenOfAnyClientOfTheRealm(): void
     {
-        // ARRANGE — requested by another client, but with this API as audience
+        // ARRANGE — one Keycloak client per brand: every client of the realm is accepted
         $user = $this->createStub(UserInterface::class);
         $authenticator = $this->authenticatorWithTestJwks($this->dummyUserFactory($user)::class);
-        $token = $this->generateMockToken(['azp' => 'other-client', 'aud' => ['account', self::ALLOWED_CLIENT]]);
+        $token = $this->generateMockToken(['azp' => 'sinlicencias', 'aud' => null]);
 
         // ACT
         $passport = $authenticator->authenticate($this->bearerRequest($token));
@@ -222,40 +214,12 @@ class JwtAuthenticatorTest extends TestCase
     public static function rejectedClaimsProvider(): array
     {
         return [
-            'another_client_of_the_realm' => ['overrides' => ['azp' => 'other-client', 'aud' => 'account']],
-            'no_azp_nor_aud' => ['overrides' => ['azp' => null, 'aud' => null]],
             'id_token' => ['overrides' => ['typ' => 'ID']],
             'refresh_token' => ['overrides' => ['typ' => 'Refresh']],
             'no_type' => ['overrides' => ['typ' => null]],
             'another_issuer' => ['overrides' => ['iss' => 'http://fake-keycloak.test/realms/Other']],
             'no_issuer' => ['overrides' => ['iss' => null]],
             'expired' => ['overrides' => ['exp' => time() - 60]],
-        ];
-    }
-
-    /**
-     * @param array<mixed> $allowedClients
-     */
-    #[Test]
-    #[DataProvider('invalidAllowedClientsProvider')]
-    public function testConstructorThrowsWithoutValidAllowedClients(array $allowedClients): void
-    {
-        // ASSERT
-        $this->expectException(\LogicException::class);
-
-        // ACT
-        $this->createAuthenticator(allowedClients: $allowedClients);
-    }
-
-    /**
-     * @return array<string, array{allowedClients: array<mixed>}>
-     */
-    public static function invalidAllowedClientsProvider(): array
-    {
-        return [
-            'empty' => ['allowedClients' => []],
-            'empty_client' => ['allowedClients' => ['engage-front', '']],
-            'not_a_string' => ['allowedClients' => [42]],
         ];
     }
 
@@ -307,7 +271,6 @@ class JwtAuthenticatorTest extends TestCase
             cache: $this->createStub(CacheInterface::class),
             httpClient: $this->createStub(HttpClientInterface::class),
             logger: new NullLogger(),
-            allowedClients: [self::ALLOWED_CLIENT],
         );
     }
 

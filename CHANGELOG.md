@@ -59,11 +59,9 @@ the `CapabilityProvider` port.
   LoggerInterface $logger)`. The voter is `@internal`: it is registered by the bundle.
 
 ### Security
-- **BREAKING:** `JwtAuthenticator` only accepts **access tokens issued for an allowed client**:
-  `typ` must be `Bearer` and the `azp` claim or one of the `aud` values must be in the new required
-  option `iseazy_security.jwt.allowed_clients`. Before, any token signed by the realm was accepted
-  (tokens of any other client of the realm, ID tokens). The constructor has a new required
-  `array $allowedClients` parameter before `$audience` (which is the realm name, not the `aud` claim).
+- `JwtAuthenticator` only accepts **access tokens** (`typ` must be `Bearer`): before, an ID token
+  or a refresh token of the realm, signed with the same key, was accepted too. Every client of the
+  realm is still accepted (one Keycloak client per brand); nothing changes in Keycloak.
 - `ApiKeyAuthenticator` compares the key in constant time (`hash_equals`) and rejects every
   request when `API_KEY` is empty (before, an empty `X-API-Key` header matched an empty `API_KEY`
   and authenticated an `InternalServiceUser`, which bypasses every capability check).
@@ -85,9 +83,8 @@ the `CapabilityProvider` port.
   an empty set when the user has no access to it: the platform may come from the client.
 
 ### Upgrade from 3.x
-1. Remove `voter_enabled` from `config/packages/iseazy_security.yaml`. With JWT enabled, add
-   `jwt.allowed_clients` with the Keycloak clients whose tokens the API accepts (e.g. the front
-   ends). If your API firewall is not called `api`, set `firewall`.
+1. Remove `voter_enabled` from `config/packages/iseazy_security.yaml`. If your API firewall is not
+   called `api`, set `firewall`.
 2. Own `CapabilityProvider` implementations: drop the `$roles` parameter, resolve the user's roles
    in `$platformId` and return `Capabilities::empty()` when the user has no access to it.
 3. `capability:x@platform:{id}` attributes: pass the platform of the request or of the record,

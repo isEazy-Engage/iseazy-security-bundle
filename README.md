@@ -18,7 +18,10 @@ composer require iseazy/security
 - `IDAM_URI` — URL base del servidor Keycloak
 - `IDAM_EXPECTED_ISSUER_URI` — URL del emisor esperado del JWT
 - `IDAM_AUDIENCE` — Nombre del **realm** de Keycloak (por defecto: `IsEazy`). Pese al nombre, no es el
-  claim `aud`: los clientes aceptados se configuran en `jwt.allowed_clients` (paso 5)
+  claim `aud`
+
+Se acepta el access token de cualquier cliente del realm (hay un cliente por marca). Solo se
+aceptan access tokens (`typ: Bearer`): los ID tokens y refresh tokens se rechazan.
 
 Usa `https` en `IDAM_URI` fuera de una red privada: de ahí se descargan las claves que validan los tokens.
 
@@ -111,11 +114,6 @@ iseazy_security:
     jwt:
         enabled: true
         user_class: App\Context\Security\Domain\Entity\User
-        # Obligatorio con JWT: clientes de Keycloak cuyos access tokens acepta esta API.
-        # Se acepta un token si su claim "azp" o uno de sus "aud" está en la lista, y su "typ" es "Bearer".
-        # No pongas "account": está en el "aud" de casi todos los tokens del realm.
-        allowed_clients:
-            - engage-front
     api_key:
         enabled: true
         user_class: App\Context\Security\Domain\Entity\ApiKeyUser

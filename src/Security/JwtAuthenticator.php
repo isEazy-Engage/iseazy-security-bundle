@@ -31,11 +31,8 @@ class JwtAuthenticator extends AbstractAuthenticator implements AuthenticationEn
     private const ACCESS_TOKEN_TYPE = 'Bearer';
 
     /**
-     * @param string[] $allowedClients Keycloak clients whose access tokens this API accepts: the token
-     *                                 is accepted when its "azp" (client that requested it) or one of
-     *                                 its "aud" values is in this list. Never empty.
      * @param string $audience Keycloak realm name (IDAM_AUDIENCE). Despite the name, it is not the
-     *                         "aud" claim: the clients are checked with $allowedClients.
+     *                         "aud" claim.
      */
     public function __construct(
         private readonly string $idamUri,
@@ -44,14 +41,8 @@ class JwtAuthenticator extends AbstractAuthenticator implements AuthenticationEn
         private readonly CacheInterface $cache,
         private readonly HttpClientInterface $httpClient,
         private readonly LoggerInterface $logger,
-        private readonly array $allowedClients,
         private readonly string $audience = 'IsEazy'
     ) {
-        $invalidClients = array_filter($allowedClients, static fn($client) => !is_string($client) || $client === '');
-        if ($allowedClients === [] || $invalidClients !== []) {
-            throw new \LogicException('JwtAuthenticator requires a non-empty list of allowed Keycloak clients.');
-        }
-
         if (!is_subclass_of($userFactory, JwtUserFactoryInterface::class)) {
             throw new \LogicException(
                 sprintf(
@@ -149,38 +140,6 @@ class JwtAuthenticator extends AbstractAuthenticator implements AuthenticationEn
             ]);
             throw new UnexpectedValueException('Invalid token type');
         }
-
-        // Only tokens issued for an allowed client: any client of the realm can obtain a signed token
-        $clients = $this->clientsOf($decoded);
-        if (array_intersect($clients, $this->allowedClients) === []) {
-            $this->logger->warning('JWT client validation failed', [
-                'received_clients' => $clients,
-                'subject' => $decoded->sub ?? null,
-            ]);
-            throw new UnexpectedValueException('Token not issued for an allowed client');
-        }
-    }
-
-    /**
-     * Clients the token was issued for: "azp" (authorized party) and the "aud" values.
-     *
-     * @return string[]
-     */
-    private function clientsOf(\stdClass $decoded): array
-    {
-        $clients = [];
-        if (isset($decoded->azp) && is_string($decoded->azp)) {
-            $clients[] = $decoded->azp;
-        }
-
-        $audience = $decoded->aud ?? [];
-        foreach (is_array($audience) ? $audience : [$audience] as $value) {
-            if (is_string($value) && $value !== '') {
-                $clients[] = $value;
-            }
-        }
-
-        return array_values(array_unique($clients));
     }
 
     private function decodeAndValidate(string $token): array

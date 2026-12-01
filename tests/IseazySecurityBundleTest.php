@@ -11,7 +11,6 @@ use Iseazy\Security\Authorization\UI\Voter\CapabilityVoter;
 use Iseazy\Security\DependencyInjection\IseazySecurityExtension;
 use Iseazy\Security\IseazySecurityBundle;
 use Iseazy\Security\Listener\GlobalAuthorizationListener;
-use Iseazy\Security\Security\JwtAuthenticator;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -88,34 +87,6 @@ final class IseazySecurityBundleTest extends TestCase
 
         // ACT
         $this->containerWith(config: ['authorization' => ['enabled' => true, 'voter_enabled' => false]]);
-    }
-
-    #[Test]
-    public function testShouldRequireAllowedClientsWhenJwtIsEnabled(): void
-    {
-        // ASSERT
-        $this->expectException(InvalidConfigurationException::class);
-        $this->expectExceptionMessage('allowed_clients');
-
-        // ACT
-        $this->containerWith(config: ['jwt' => ['enabled' => true, 'user_class' => \stdClass::class]]);
-    }
-
-    #[Test]
-    public function testShouldPassTheAllowedClientsToTheJwtAuthenticator(): void
-    {
-        // ACT
-        $container = $this->containerWith(config: ['jwt' => [
-            'enabled' => true,
-            'user_class' => \stdClass::class,
-            'allowed_clients' => ['engage-front', 'engage-backoffice'],
-        ]]);
-
-        // ASSERT
-        $this->assertSame(
-            ['engage-front', 'engage-backoffice'],
-            $container->getDefinition(JwtAuthenticator::class)->getArgument('$allowedClients')
-        );
     }
 
     #[Test]
