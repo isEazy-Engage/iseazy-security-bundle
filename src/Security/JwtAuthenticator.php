@@ -24,8 +24,11 @@ use UnexpectedValueException;
 
 class JwtAuthenticator extends AbstractAuthenticator implements AuthenticationEntryPointInterface
 {
-    private const JWKS_CACHE_KEY = 'jwks_cache';
+    private const JWKS_CACHE_KEY_PREFIX = 'iseazy_security.jwks.';
     private const JWKS_CACHE_TTL = 300;
+
+    /** At most one JWKS download per interval for an unknown "kid" (a key rotated in Keycloak). */
+    private const JWKS_REFRESH_INTERVAL = 30;
 
     /** Keycloak marks access tokens with typ "Bearer" (ID tokens: "ID", refresh tokens: "Refresh"). */
     private const ACCESS_TOKEN_TYPE = 'Bearer';
@@ -33,6 +36,9 @@ class JwtAuthenticator extends AbstractAuthenticator implements AuthenticationEn
     /**
      * @param string $audience Keycloak realm name (IDAM_AUDIENCE). Despite the name, it is not the
      *                         "aud" claim.
+     * @param bool $allowInsecureIdamUri Allow an http IDAM_URI. Whoever can answer for that URL
+     *                                   serves the keys that validate the tokens, so it is only
+     *                                   meant for local environments (jwt.require_https).
      */
     public function __construct(
         private readonly string $idamUri,
@@ -41,7 +47,8 @@ class JwtAuthenticator extends AbstractAuthenticator implements AuthenticationEn
         private readonly CacheInterface $cache,
         private readonly HttpClientInterface $httpClient,
         private readonly LoggerInterface $logger,
-        private readonly string $audience = 'IsEazy'
+        private readonly string $audience = 'IsEazy',
+        private readonly bool $allowInsecureIdamUri = false
     ) {
         if (!is_subclass_of($userFactory, JwtUserFactoryInterface::class)) {
             throw new \LogicException(
@@ -70,7 +77,7 @@ class JwtAuthenticator extends AbstractAuthenticator implements AuthenticationEn
             $this->logger->warning('JWT authentication failed', [
                 'error' => $e->getMessage(),
                 'exception_class' => get_class($e),
-                'uri' => $request->getRequestUri(),
+                'path' => $request->getPathInfo(),
                 'method' => $request->getMethod(),
                 'ip' => $request->getClientIp(),
             ]);
@@ -81,14 +88,14 @@ class JwtAuthenticator extends AbstractAuthenticator implements AuthenticationEn
             $this->logger->error('Invalid JWT payload structure', [
                 'has_sub' => isset($payload['sub']),
                 'payload_keys' => is_array($payload) ? array_keys($payload) : 'not_array',
-                'uri' => $request->getRequestUri(),
+                'path' => $request->getPathInfo(),
             ]);
             throw new CustomUserMessageAuthenticationException('Invalid JWT Payload');
         }
 
         $this->logger->debug('JWT authentication successful', [
             'user_id' => $payload['sub'],
-            'uri' => $request->getRequestUri(),
+            'path' => $request->getPathInfo(),
             'method' => $request->getMethod(),
         ]);
 
@@ -139,14 +146,106 @@ class JwtAuthenticator extends AbstractAuthenticator implements AuthenticationEn
             ]);
             throw new UnexpectedValueException('Invalid token type');
         }
+
+        // php-jwt only checks "exp" when present: a token without it would never expire
+        if (!isset($decoded->exp) || !is_numeric($decoded->exp)) {
+            $this->logger->warning('JWT without expiration', ['subject' => $decoded->sub ?? null]);
+            throw new UnexpectedValueException('Token without expiration');
+        }
     }
 
     private function decodeAndValidate(string $token): array
     {
         $jwks = $this->fetchJwks();
-        $decoded = JWT::decode($token, JWK::parseKeySet($jwks));
+
+        // A key just rotated in Keycloak: download the JWKS again (rate limited) instead of
+        // rejecting every token signed with it until the cache expires
+        $kid = self::kidOf($token);
+        if ($kid !== null && !self::hasKey($jwks, $kid) && $this->jwksRefreshAllowed()) {
+            $this->logger->info('JWKS refreshed for an unknown kid', ['kid' => $kid]);
+            $this->cache->delete($this->jwksCacheKey());
+            $jwks = $this->fetchJwks();
+        }
+
+        $decoded = JWT::decode($token, JWK::parseKeySet(self::signingKeys($jwks)));
         $this->validateToken($decoded);
         return json_decode(json_encode($decoded), true);
+    }
+
+    /**
+     * Only signature keys: a key published for encryption ("use": "enc") must not validate tokens.
+     *
+     * @param array<string, mixed> $jwks
+     *
+     * @return array<string, mixed>
+     */
+    private static function signingKeys(array $jwks): array
+    {
+        $keys = is_array($jwks['keys'] ?? null) ? $jwks['keys'] : [];
+        $jwks['keys'] = array_values(array_filter(
+            $keys,
+            static fn(mixed $key): bool => is_array($key) && ($key['use'] ?? 'sig') === 'sig'
+        ));
+
+        return $jwks;
+    }
+
+    /**
+     * @param array<string, mixed> $jwks
+     */
+    private static function hasKey(array $jwks, string $kid): bool
+    {
+        foreach (is_array($jwks['keys'] ?? null) ? $jwks['keys'] : [] as $key) {
+            if (is_array($key) && ($key['kid'] ?? null) === $kid) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The "kid" of the token header, read without validating anything (only to pick the key).
+     */
+    private static function kidOf(string $token): ?string
+    {
+        $parts = explode('.', $token);
+        if (count($parts) !== 3) {
+            return null;
+        }
+
+        try {
+            $header = json_decode(JWT::urlsafeB64Decode($parts[0]), true, 4, JSON_THROW_ON_ERROR);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return is_array($header) && is_string($header['kid'] ?? null) ? $header['kid'] : null;
+    }
+
+    private function jwksRefreshAllowed(): bool
+    {
+        $allowed = false;
+        $this->cache->get(
+            $this->jwksCacheKey() . '.refresh',
+            static function (ItemInterface $item) use (&$allowed): bool {
+                $item->expiresAfter(self::JWKS_REFRESH_INTERVAL);
+                $allowed = true;
+
+                return true;
+            }
+        );
+
+        return $allowed;
+    }
+
+    /**
+     * Namespaced by Keycloak URL and realm: two environments or realms sharing a cache pool
+     * (e.g. one Redis) never read each other's keys.
+     */
+    private function jwksCacheKey(): string
+    {
+        return self::JWKS_CACHE_KEY_PREFIX . hash('sha256', $this->idamUri . '|' . $this->audience);
     }
 
     protected function getIssuerCertKeycloak(): string
@@ -156,9 +255,17 @@ class JwtAuthenticator extends AbstractAuthenticator implements AuthenticationEn
 
     protected function fetchJwks(): array
     {
-        return $this->cache->get(self::JWKS_CACHE_KEY, function (ItemInterface $item) {
+        return $this->cache->get($this->jwksCacheKey(), function (ItemInterface $item) {
             $item->expiresAfter(self::JWKS_CACHE_TTL);
             $url = $this->idamUri . '/realms/' . $this->audience . '/protocol/openid-connect/certs';
+
+            if (!$this->allowInsecureIdamUri && strtolower((string) parse_url($url, PHP_URL_SCHEME)) !== 'https') {
+                $this->logger->error('IDAM_URI is not https: JWKS not downloaded', [
+                    'url' => $url,
+                    'hint' => 'Use https, or set iseazy_security.jwt.require_https: false on a private network',
+                ]);
+                throw new UnexpectedValueException('IDAM_URI must use https');
+            }
 
             try {
                 $response = $this->httpClient->request('GET', $url, ['timeout' => 10]);

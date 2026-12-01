@@ -11,6 +11,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
+use Symfony\Component\Cache\Adapter\ArrayAdapter;
+use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Security\Core\Exception\AuthenticationException;
 use Symfony\Component\Security\Core\User\UserInterface;
@@ -98,7 +101,10 @@ class JwtAuthenticatorTest extends TestCase
     /**
      * Authenticator whose JWKS is the test key pair (no HTTP call).
      */
-    private function authenticatorWithTestJwks(string $userFactoryClass): JwtAuthenticator
+    /**
+     * @param array<string, mixed>|null $jwks JWKS served to the authenticator (default: the test key)
+     */
+    private function authenticatorWithTestJwks(string $userFactoryClass, ?array $jwks = null): JwtAuthenticator
     {
         $authenticator = $this->getMockBuilder(JwtAuthenticator::class)
             ->setConstructorArgs([
@@ -111,9 +117,45 @@ class JwtAuthenticatorTest extends TestCase
             ])
             ->onlyMethods(['fetchJwks'])
             ->getMock();
-        $authenticator->method('fetchJwks')->willReturn(self::keyPair()['jwks']);
+        $authenticator->method('fetchJwks')->willReturn($jwks ?? self::keyPair()['jwks']);
 
         return $authenticator;
+    }
+
+    /**
+     * Authenticator with a real cache and HTTP client (JWKS served by $httpClient).
+     */
+    private function realAuthenticator(
+        string $userFactoryClass,
+        MockHttpClient $httpClient,
+        bool $allowInsecureIdamUri = true,
+        ?ArrayAdapter $cache = null,
+        string $idamUri = 'http://fake-keycloak.test',
+    ): JwtAuthenticator {
+        return new JwtAuthenticator(
+            idamUri: $idamUri,
+            expectedIssuerUri: 'http://fake-keycloak.test',
+            userFactory: $userFactoryClass,
+            cache: $cache ?? new ArrayAdapter(),
+            httpClient: $httpClient,
+            logger: new NullLogger(),
+            allowInsecureIdamUri: $allowInsecureIdamUri,
+        );
+    }
+
+    private function tokenWithKid(string $kid): string
+    {
+        return JWT::encode(
+            [
+                'sub' => 'user',
+                'iss' => 'http://fake-keycloak.test/realms/IsEazy',
+                'typ' => 'Bearer',
+                'exp' => time() + 60,
+            ],
+            self::keyPair()['private'],
+            'RS256',
+            $kid
+        );
     }
 
     private function bearerRequest(string $token): Request
@@ -217,10 +259,120 @@ class JwtAuthenticatorTest extends TestCase
             'id_token' => ['overrides' => ['typ' => 'ID']],
             'refresh_token' => ['overrides' => ['typ' => 'Refresh']],
             'no_type' => ['overrides' => ['typ' => null]],
+            'no_expiration' => ['overrides' => ['exp' => null]],
             'another_issuer' => ['overrides' => ['iss' => 'http://fake-keycloak.test/realms/Other']],
             'no_issuer' => ['overrides' => ['iss' => null]],
             'expired' => ['overrides' => ['exp' => time() - 60]],
         ];
+    }
+
+    #[Test]
+    public function testShouldNotValidateTokensWithAnEncryptionKey(): void
+    {
+        // ARRANGE — the only key of the JWKS is published for encryption
+        $jwks = self::keyPair()['jwks'];
+        $jwks['keys'][0]['use'] = 'enc';
+        $authenticator = $this->authenticatorWithTestJwks($this->dummyUserFactory()::class, $jwks);
+
+        // ASSERT
+        $this->expectException(AuthenticationException::class);
+
+        // ACT
+        $authenticator->authenticate($this->bearerRequest($this->generateMockToken()));
+    }
+
+    #[Test]
+    public function testShouldDownloadTheJwksAgainForAKeyJustRotated(): void
+    {
+        // ARRANGE — the cached JWKS still has the old key; Keycloak already signs with the new one
+        $user = $this->createStub(UserInterface::class);
+        $oldJwks = self::keyPair()['jwks'];
+        $oldJwks['keys'][0]['kid'] = 'old-key';
+        $httpClient = new MockHttpClient([
+            new MockResponse(json_encode($oldJwks)),
+            new MockResponse(json_encode(self::keyPair()['jwks'])),
+        ]);
+        $authenticator = $this->realAuthenticator($this->dummyUserFactory($user)::class, $httpClient);
+
+        // ACT
+        $passport = $authenticator->authenticate($this->bearerRequest($this->generateMockToken()));
+
+        // ASSERT
+        $this->assertSame($user, $passport->getUser());
+        $this->assertSame(2, $httpClient->getRequestsCount());
+    }
+
+    #[Test]
+    public function testShouldNotDownloadTheJwksForEveryUnknownKid(): void
+    {
+        // ARRANGE — tokens with random kids must not make one request to Keycloak each
+        $httpClient = new MockHttpClient(static fn(): MockResponse => new MockResponse(
+            json_encode(self::keyPair()['jwks'])
+        ));
+        $authenticator = $this->realAuthenticator($this->dummyUserFactory()::class, $httpClient);
+
+        // ACT
+        foreach (['ghost-1', 'ghost-2', 'ghost-3'] as $kid) {
+            try {
+                $authenticator->authenticate($this->bearerRequest($this->tokenWithKid($kid)));
+            } catch (AuthenticationException) {
+            }
+        }
+
+        // ASSERT — the first download plus one refresh in the interval
+        $this->assertSame(2, $httpClient->getRequestsCount());
+    }
+
+    #[Test]
+    public function testShouldNotDownloadTheJwksFromAnInsecureIdamUri(): void
+    {
+        // ARRANGE
+        $httpClient = new MockHttpClient(static fn(): MockResponse => new MockResponse(
+            json_encode(self::keyPair()['jwks'])
+        ));
+        $authenticator = $this->realAuthenticator(
+            $this->dummyUserFactory()::class,
+            $httpClient,
+            allowInsecureIdamUri: false,
+        );
+
+        // ACT
+        try {
+            $authenticator->authenticate($this->bearerRequest($this->generateMockToken()));
+            $this->fail('An http IDAM_URI must not be trusted');
+        } catch (AuthenticationException) {
+            // ASSERT
+            $this->assertSame(0, $httpClient->getRequestsCount());
+        }
+    }
+
+    #[Test]
+    public function testShouldKeepTheJwksOfEachKeycloakApartInASharedCache(): void
+    {
+        // ARRANGE — two environments sharing one cache pool
+        $cache = new ArrayAdapter();
+        $httpClient = new MockHttpClient(static fn(): MockResponse => new MockResponse(
+            json_encode(self::keyPair()['jwks'])
+        ));
+        $first = $this->realAuthenticator($this->dummyUserFactory()::class, $httpClient, cache: $cache);
+        $second = $this->realAuthenticator(
+            $this->dummyUserFactory()::class,
+            $httpClient,
+            cache: $cache,
+            idamUri: 'http://other-keycloak.test',
+        );
+
+        // ACT
+        foreach ([$first, $second] as $authenticator) {
+            try {
+                $authenticator->authenticate($this->bearerRequest($this->generateMockToken()));
+            } catch (AuthenticationException) {
+                // the second one rejects the token (other issuer): only the downloads matter here
+            }
+        }
+
+        // ASSERT — each one downloaded its own JWKS
+        $this->assertSame(2, $httpClient->getRequestsCount());
     }
 
     #[Test]

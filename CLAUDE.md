@@ -161,7 +161,7 @@ public function testDescriptiveName(): void
 - Sections are enabled by writing them (`canBeEnabled()`); no `GlobalAuthorizationListener`: consumers need an `access_control` rule for the API
 
 **Environment Variables:**
-- Authentication: `IDAM_URI`, `IDAM_EXPECTED_ISSUER_URI`, `IDAM_AUDIENCE` (realm name), `API_KEY`
+- Authentication: `IDAM_URI`, `IDAM_EXPECTED_ISSUER_URI`, `IDAM_AUDIENCE` (realm name), `API_KEY`, `API_KEY_ALTERNATIVE` (optional, key rotation)
 - JWT accepts access tokens (`typ: Bearer`) of any client of the realm (one Keycloak client per brand)
 - Authorization (`authorization.http` defaults): `PLATFORM_URL`, `PLATFORM_SERVICE_API_KEY`
 

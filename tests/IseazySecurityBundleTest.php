@@ -227,6 +227,38 @@ final class IseazySecurityBundleTest extends TestCase
         // ASSERT
         $this->assertTrue($container->hasDefinition(JwtAuthenticator::class));
         $this->assertTrue($container->hasDefinition(ApiKeyAuthenticator::class));
+        $this->assertSame(
+            '%env(default::API_KEY_ALTERNATIVE)%',
+            $container->getDefinition(ApiKeyAuthenticator::class)->getArgument('$alternativeApiKey')
+        );
+    }
+
+    #[Test]
+    #[DataProvider('requireHttpsProvider')]
+    public function testShouldMapRequireHttpsToTheJwtAuthenticator(?bool $requireHttps, mixed $allowInsecure): void
+    {
+        // ACT
+        $container = $this->containerWith(config: [
+            'jwt' => ['user_class' => 'App\Security\User', 'require_https' => $requireHttps],
+        ]);
+
+        // ASSERT
+        $this->assertSame(
+            $allowInsecure,
+            $container->getDefinition(JwtAuthenticator::class)->getArgument('$allowInsecureIdamUri')
+        );
+    }
+
+    /**
+     * @return array<string, array{requireHttps: bool|null, allowInsecure: mixed}>
+     */
+    public static function requireHttpsProvider(): array
+    {
+        return [
+            'default: only in debug' => ['requireHttps' => null, 'allowInsecure' => '%kernel.debug%'],
+            'always' => ['requireHttps' => true, 'allowInsecure' => false],
+            'private network' => ['requireHttps' => false, 'allowInsecure' => true],
+        ];
     }
 
     #[Test]

@@ -6,6 +6,7 @@ namespace Tests\Security;
 
 use Iseazy\Security\Security\ApiKeyAuthenticator;
 use Iseazy\Security\Security\ApiKeyUserFactoryInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
@@ -118,6 +119,91 @@ class ApiKeyAuthenticatorTest extends TestCase
 
         // ACT
         $this->authenticator->authenticate($request);
+    }
+
+    /**
+     * @param string $sentKey Key sent by the calling microservice
+     */
+    #[Test]
+    #[DataProvider('keysAcceptedDuringARotationProvider')]
+    public function testShouldAcceptBothKeysDuringARotation(string $sentKey): void
+    {
+        // ARRANGE — API_KEY=old, API_KEY_ALTERNATIVE=new: callers may send either
+        $authenticator = new ApiKeyAuthenticator(
+            apiKey: 'old-key',
+            userFactory: $this->userFactory::class,
+            logger: new NullLogger(),
+            alternativeApiKey: 'new-key',
+        );
+        $request = new Request([], [], [], [], [], ['HTTP_X_API_KEY' => $sentKey]);
+
+        // ACT
+        $passport = $authenticator->authenticate($request);
+
+        // ASSERT
+        $this->assertInstanceOf(SelfValidatingPassport::class, $passport);
+    }
+
+    /**
+     * @return array<string, array{sentKey: string}>
+     */
+    public static function keysAcceptedDuringARotationProvider(): array
+    {
+        return ['current' => ['sentKey' => 'old-key'], 'alternative' => ['sentKey' => 'new-key']];
+    }
+
+    /**
+     * @param string|null $alternativeApiKey
+     */
+    #[Test]
+    #[DataProvider('keysRejectedWithAnAlternativeProvider')]
+    public function testShouldRejectAnyOtherKeyWithAnAlternativeKey(?string $alternativeApiKey, string $sentKey): void
+    {
+        // ARRANGE
+        $authenticator = new ApiKeyAuthenticator(
+            apiKey: 'old-key',
+            userFactory: $this->userFactory::class,
+            logger: new NullLogger(),
+            alternativeApiKey: $alternativeApiKey,
+        );
+        $request = new Request([], [], [], [], [], ['HTTP_X_API_KEY' => $sentKey]);
+
+        // ASSERT
+        $this->expectException(AuthenticationException::class);
+
+        // ACT
+        $authenticator->authenticate($request);
+    }
+
+    /**
+     * @return array<string, array{alternativeApiKey: string|null, sentKey: string}>
+     */
+    public static function keysRejectedWithAnAlternativeProvider(): array
+    {
+        return [
+            'another_key' => ['alternativeApiKey' => 'new-key', 'sentKey' => 'other-key'],
+            'empty_alternative_and_empty_header' => ['alternativeApiKey' => '', 'sentKey' => ''],
+            'no_alternative' => ['alternativeApiKey' => null, 'sentKey' => 'new-key'],
+        ];
+    }
+
+    #[Test]
+    public function testShouldRejectTheAlternativeKeyWhenApiKeyIsNotConfigured(): void
+    {
+        // ARRANGE — a misconfigured service: only the alternative set
+        $authenticator = new ApiKeyAuthenticator(
+            apiKey: '',
+            userFactory: $this->userFactory::class,
+            logger: new NullLogger(),
+            alternativeApiKey: 'new-key',
+        );
+        $request = new Request([], [], [], [], [], ['HTTP_X_API_KEY' => 'new-key']);
+
+        // ASSERT
+        $this->expectException(AuthenticationException::class);
+
+        // ACT
+        $authenticator->authenticate($request);
     }
 
     #[Test]

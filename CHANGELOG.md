@@ -92,6 +92,23 @@ Major version: it changes the configuration, the `CapabilityProvider` port and t
 - `JwtAuthenticator` only accepts **access tokens** (`typ` must be `Bearer`): before, an ID token
   or a refresh token of the realm, signed with the same key, was accepted too. Every client of the
   realm is still accepted (one Keycloak client per brand); nothing changes in Keycloak.
+- `JwtAuthenticator` hardening:
+  - Rejects tokens without `exp` (php-jwt only checks it when present).
+  - Only signature keys of the JWKS (`use: sig`) validate tokens.
+  - The JWKS cache key is namespaced by `IDAM_URI` and realm (`iseazy_security.jwks.{sha256}`, before
+    `jwks_cache`): environments or realms sharing a cache pool no longer read each other's keys.
+  - On an unknown `kid` (a key just rotated in Keycloak) the JWKS is downloaded again, at most once
+    every 30 seconds (before: 401 until the 5-minute cache expired).
+  - **BREAKING:** `IDAM_URI` must be `https` unless `kernel.debug`: otherwise every token is
+    rejected and `IDAM_URI is not https` is logged. New option `jwt.require_https` (`null` by
+    default; `false` on a private network) and constructor argument `$allowInsecureIdamUri`.
+- Security logs record the path (`getPathInfo()`) instead of the URI with its query string, and
+  `HttpCapabilityProvider` logs the length of an invalid response instead of its first 200 bytes.
+- `firebase/php-jwt` is required as `^7.0.5` (it was pinned to `v7.0.5`, so microservices could not
+  get its security fixes); `psr/cache` and `psr/log` as `^3.0`.
+- Optional `API_KEY_ALTERNATIVE`: a second key accepted by `ApiKeyAuthenticator`, to rotate the
+  shared key microservice by microservice without a coordinated deploy (see the README). Ignored
+  when not defined; both comparisons always run in constant time.
 - `ApiKeyAuthenticator` compares the key in constant time (`hash_equals`) and rejects every
   request when `API_KEY` is empty (before, an empty `X-API-Key` header matched an empty `API_KEY`
   and authenticated an `InternalServiceUser`, which bypasses every capability check).
@@ -113,6 +130,8 @@ Major version: it changes the configuration, the `CapabilityProvider` port and t
   an empty set when the user has no access to it: the platform may come from the client.
 
 ### Upgrade from 3.x
+0. Check that `IDAM_URI` is `https` in production, or set `jwt.require_https: false` if it is an
+   internal http URL on a private network: otherwise every login fails after the upgrade.
 1. `config/packages/iseazy_security.yaml`:
    ```yaml
    iseazy_security:

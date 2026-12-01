@@ -29,11 +29,7 @@ final class Configuration implements ConfigurationInterface
 
         $rootNode
             ->children()
-                ->append($this->userSection(
-                    'jwt',
-                    'JWT authentication via Keycloak (IDAM_URI, IDAM_EXPECTED_ISSUER_URI, IDAM_AUDIENCE)',
-                    'JwtUserFactoryInterface'
-                ))
+                ->append($this->jwtSection())
                 ->append($this->userSection(
                     'api_key',
                     'API Key authentication for service-to-service calls (API_KEY)',
@@ -92,6 +88,28 @@ final class Configuration implements ConfigurationInterface
             ->end();
 
         return $treeBuilder;
+    }
+
+    private function jwtSection(): ArrayNodeDefinition
+    {
+        $node = $this->userSection(
+            'jwt',
+            'JWT authentication via Keycloak (IDAM_URI, IDAM_EXPECTED_ISSUER_URI, IDAM_AUDIENCE)',
+            'JwtUserFactoryInterface'
+        );
+        $node
+            ->children()
+                ->booleanNode('require_https')
+                    ->defaultNull()
+                    ->info(
+                        'Require https in IDAM_URI, where the keys that validate the tokens come from.'
+                        . ' Default (null): required unless kernel.debug (i.e. in production).'
+                        . ' false only on a private network'
+                    )
+                ->end()
+            ->end();
+
+        return $node;
     }
 
     private function userSection(string $name, string $info, string $factoryInterface): ArrayNodeDefinition

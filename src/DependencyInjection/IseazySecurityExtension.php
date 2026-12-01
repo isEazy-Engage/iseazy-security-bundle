@@ -46,6 +46,10 @@ final class IseazySecurityExtension extends Extension
                 ->setArgument('$expectedIssuerUri', '%env(IDAM_EXPECTED_ISSUER_URI)%')
                 ->setArgument('$userFactory', $config['jwt']['user_class'])
                 ->setArgument('$audience', '%env(IDAM_AUDIENCE)%')
+                ->setArgument(
+                    '$allowInsecureIdamUri',
+                    $config['jwt']['require_https'] === null ? '%kernel.debug%' : !$config['jwt']['require_https']
+                )
                 ->addTag('security.authenticator')
                 ->addTag('monolog.logger', ['channel' => 'security']);
         }
@@ -53,6 +57,7 @@ final class IseazySecurityExtension extends Extension
         if ($config['api_key']['enabled']) {
             $container->autowire(ApiKeyAuthenticator::class)
                 ->setArgument('$apiKey', '%env(API_KEY)%')
+                ->setArgument('$alternativeApiKey', '%env(default::API_KEY_ALTERNATIVE)%')
                 ->setArgument('$userFactory', $config['api_key']['user_class'])
                 ->addTag('security.authenticator')
                 ->addTag('monolog.logger', ['channel' => 'security']);

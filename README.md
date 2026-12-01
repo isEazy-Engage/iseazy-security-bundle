@@ -31,13 +31,59 @@ composer require iseazy/security
 | `IDAM_EXPECTED_ISSUER_URI` | `jwt` | URL del emisor esperado en el claim `iss` |
 | `IDAM_AUDIENCE` | `jwt` | Nombre del **realm** de Keycloak (p. ej. `IsEazy`). Pese al nombre, no es el claim `aud` |
 | `API_KEY` | `api_key` | Clave que deben enviar otros servicios en `X-API-Key`. Larga y aleatoria (`openssl rand -hex 32`); si está vacía, se rechaza toda autenticación por API Key |
+| `API_KEY_ALTERNATIVE` | `api_key` | Opcional. Segunda clave aceptada, solo durante una rotación (ver abajo). Si no existe, se ignora |
 | `PLATFORM_URL` | `authorization.http` | URL base de Platform (usa `https` fuera de una red privada) |
 | `PLATFORM_SERVICE_API_KEY` | `authorization.http` | Clave que se envía a Platform en `X-API-Key` |
 
 Se acepta el access token de cualquier cliente del realm (hay un cliente por marca). Solo se aceptan
-access tokens (`typ: Bearer`): los ID tokens y refresh tokens se rechazan.
+access tokens (`typ: Bearer`) con `exp`: los ID tokens, los refresh tokens y los tokens sin caducidad
+se rechazan.
 
-Un usuario de API Key es un `InternalServiceUser`: se salta todas las comprobaciones de capabilities.
+Las claves públicas (JWKS) se descargan de `IDAM_URI` y se cachean 5 minutos en `cache.app`, con una
+clave propia de cada Keycloak y realm. Solo se usan las claves de firma (`use: sig`). Si llega un
+token con un `kid` desconocido (Keycloak acaba de rotar la clave), se vuelven a descargar como mucho
+una vez cada 30 segundos.
+
+**`IDAM_URI` tiene que ser `https` en producción**: quien responda en esa URL decide qué tokens son
+válidos. Por defecto se exige `https` salvo con `kernel.debug` (dev y test); si no, se rechazan todos
+los tokens y se registra el error `IDAM_URI is not https`. En una red privada se puede desactivar con
+`jwt.require_https: false`.
+
+#### API Key entre microservicios: modelo actual y riesgo aceptado
+
+La API Key es hoy la forma de que un microservicio llame a otro **sin usuario autenticado** (workers,
+comandos, llamadas internas). Funciona así, y es una decisión consciente:
+
+- Una sola clave (`API_KEY`) compartida por los microservicios (y Kong): cada uno la usa para llamar
+  a los demás y para aceptar sus llamadas.
+- El usuario de API Key es un `InternalServiceUser`: el voter le concede **cualquier** capability sin
+  comprobar nada, y los microservicios le dan `ROLE_INTERNAL`, que hereda `ROLE_SUPER_ADMIN`. Actúa
+  como manager de **cualquier plataforma**.
+
+Riesgo aceptado: quien obtenga la clave tiene acceso total a todas las plataformas en todos los
+microservicios; los logs no distinguen qué microservicio llamó; cambiar la clave exige cambiarla a
+la vez en todos. Mientras sea así:
+
+- La clave es un secreto de máximo nivel: larga y aleatoria (`openssl rand -hex 32`), solo en el
+  gestor de secretos, nunca en `.env` versionados, workflows ni logs.
+- Los endpoints internos solo deben ser accesibles desde la red interna.
+
+**Rotar la clave sin cortes.** Se cambian los valores de los secretos, microservicio a
+microservicio; el código no cambia (cada uno envía siempre `API_KEY`):
+
+| Paso | `API_KEY` (se envía y se acepta) | `API_KEY_ALTERNATIVE` (solo se acepta) |
+|---|---|---|
+| 1. Aceptar las dos (en todos) | antigua | nueva |
+| 2. Enviar la nueva (en todos) | nueva | antigua |
+| 3. Retirar la antigua (en todos) | nueva | — |
+
+No se pasa al paso siguiente hasta que todos los microservicios (y Kong) han hecho el anterior. Si
+las variables llegan al contenedor por nombre (workflow de despliegue, `ARG` del Dockerfile),
+añade allí también `API_KEY_ALTERNATIVE` antes de la primera rotación.
+
+La alternativa, una clave por microservicio llamante con solo los roles que necesita, está
+identificada (auditoría de seguridad 2026-11-27, SEC-012) y queda pendiente por su alcance: bundle,
+todos los microservicios y Kong.
 
 ### 2. Configuración del bundle
 
@@ -66,6 +112,7 @@ Referencia completa, con los valores por defecto:
 iseazy_security:
     jwt:
         user_class: ~              # obligatorio: FQCN que implementa JwtUserFactoryInterface
+        require_https: ~           # null: https obligatorio salvo con kernel.debug; true/false: siempre/nunca
     api_key:
         user_class: ~              # obligatorio: FQCN que implementa ApiKeyUserFactoryInterface
     authorization:

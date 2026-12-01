@@ -219,7 +219,7 @@ final readonly class HttpCapabilityProvider implements CapabilityProvider
 
             if (!is_array($data) || !isset($data['capabilities']) || !is_array($data['capabilities'])) {
                 $this->logger->error('http_capability_provider_malformed_response', [
-                    'content_preview' => substr($content, 0, 200),
+                    'content_length' => strlen($content),
                 ]);
 
                 throw CapabilityProviderUnavailableException::unavailable();
